@@ -25,9 +25,11 @@ module JWTSessions
         raise Errors::Unauthorized, DECODE_ERROR
       end
 
+      # Verifies the signature but skips the expiration (and other claims) checks.
+      # Only meant for flows which need to read the data of an expired, but genuine, access token.
       def decode!(token)
-        decode_options = { algorithm: JWTSessions.algorithm }
-        JWT.decode(token, JWTSessions.public_key, false, decode_options)
+        decode_options = { algorithm: JWTSessions.algorithm, verify_expiration: false }
+        JWT.decode(token, JWTSessions.public_key, JWTSessions.validate?, decode_options)
       rescue StandardError
         raise Errors::Unauthorized, DECODE_ERROR
       end

@@ -1,3 +1,10 @@
+## 3.4.1 (December 1, 2026)
+
+Security:
+
+ - **Security fix** (severity: High). Affects versions up to 3.4.0. See the [GitHub security advisory](https://github.com/tuwukee/jwt_sessions/security/advisories/GHSA-57rx-5599-pcjv) for details.
+ - `claimless_payload` must only be used with signature-verified tokens, which is now enforced by the gem
+
 ## 3.4.0 (November 16, 2026)
 
 Support:

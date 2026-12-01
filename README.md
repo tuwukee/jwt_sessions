@@ -132,7 +132,7 @@ Helper methods within `Authorization` mixin:
 - **authorize_refresh_request!**: validates refresh token within the request.
 - **found_token**: a raw token found within the request.
 - **payload**: a decoded token's payload. Returns an empty hash in case the token is absent in the request headers/cookies.
-- **claimless_payload**: a decoded token's payload without claims validation (can be used for checking data of an expired token).
+- **claimless_payload**: a decoded token's payload without claims validation (can be used for checking data of an expired token). The token's signature is still verified, an invalid or forged token raises `JWTSessions::Errors::Unauthorized`.
 - **token_claims**: the method should be defined by a developer and is expected to return a hash-like object with claims to be validated within a token's payload.
 
 ### Rails integration
@@ -515,9 +515,9 @@ session = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: 
 tokens  = session.refresh_by_access_payload
 ```
 
-In case of token forgery and successful refresh performed by an attacker the original user will have to logout. \
+In case of a stolen (but genuine) access token and successful refresh performed by an attacker the original user will have to logout. \
 To protect the endpoint use the before_action `authorize_refresh_by_access_request!`. \
-Refresh should be performed once the access token is already expired and we need to use the `claimless_payload` method in order to skip JWT expiration validation (and other claims) in order to proceed.
+Refresh should be performed once the access token is already expired and we need to use the `claimless_payload` method in order to skip JWT expiration validation (and other claims) in order to proceed. The signature of the token is always verified. Never build the payload for `refresh_by_access_payload` from a token which has not passed signature verification (e.g. `JWT.decode(token, nil, false)`).
 
 Optionally `refresh_by_access_payload` accepts a block argument (the same way `refresh` method does).
 The block will be called if the refresh action is performed before the access token is expired.

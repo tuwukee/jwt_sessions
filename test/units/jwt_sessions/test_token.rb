@@ -2,6 +2,8 @@
 
 require "minitest/autorun"
 require "jwt_sessions"
+require "json"
+require "base64"
 
 nacl_supported_versions = {
   "ruby"  => ["~> 2.2.6", "~> 2.3.0", "~> 2.4.2"],
@@ -151,5 +153,53 @@ class TestToken < Minitest::Test
     assert_raises JWTSessions::Errors::Expired do
       JWTSessions::Token.decode(token)
     end
+  end
+
+  def forge(token, claims)
+    header, body, = token.split(".")
+    decoded = JSON.parse(Base64.urlsafe_decode64(body + "=" * ((4 - body.length % 4) % 4)))
+    forged_body = Base64.urlsafe_encode64(decoded.merge(claims).to_json, padding: false)
+    [header, forged_body, Base64.urlsafe_encode64("junk", padding: false)].join(".")
+  end
+
+  def test_decode_bang_accepts_expired_token_with_valid_signature
+    token = JWTSessions::Token.encode(payload.merge("exp" => Time.now.to_i - 3600))
+    assert_raises(JWTSessions::Errors::Expired) { JWTSessions::Token.decode(token) }
+
+    decoded = JWTSessions::Token.decode!(token).first
+    assert_equal payload["user_id"], decoded["user_id"]
+  end
+
+  def test_decode_bang_rejects_forged_signature
+    token = JWTSessions::Token.encode(payload)
+    forged = forge(token, "user_id" => 2)
+
+    assert_raises(JWTSessions::Errors::Unauthorized) { JWTSessions::Token.decode!(forged) }
+  end
+
+  def test_decode_bang_rejects_forged_signature_on_expired_token
+    token = JWTSessions::Token.encode(payload.merge("exp" => Time.now.to_i - 3600))
+    forged = forge(token, "user_id" => 2)
+
+    assert_raises(JWTSessions::Errors::Unauthorized) { JWTSessions::Token.decode!(forged) }
+  end
+
+  def test_decode_bang_rejects_token_signed_with_another_key
+    token = JWT.encode(payload.merge("exp" => Time.now.to_i + 3600), "another-key-another-key-another-key", "HS256")
+
+    assert_raises(JWTSessions::Errors::Unauthorized) { JWTSessions::Token.decode!(token) }
+  end
+
+  def test_decode_bang_rejects_unsigned_token
+    unsigned = JWT.encode(payload.merge("exp" => Time.now.to_i + 3600), nil, "none")
+
+    assert_raises(JWTSessions::Errors::Unauthorized) { JWTSessions::Token.decode!(unsigned) }
+  end
+
+  def test_decode_bang_with_none_algorithm
+    JWTSessions.algorithm = JWTSessions::NONE
+    token = JWTSessions::Token.encode(payload.merge("exp" => Time.now.to_i - 3600))
+
+    assert_equal payload["user_id"], JWTSessions::Token.decode!(token).first["user_id"]
   end
 end
