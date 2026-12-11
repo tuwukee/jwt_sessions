@@ -7,13 +7,22 @@ module JWTSessions
 
       REFRESH_KEYS = %i[csrf access_uid access_expiration expiration].freeze
       DEFAULT_POOL_SIZE = 5
+      # Sets the value and its expiration together, so that a key is never left without a TTL.
+      PERSIST_ACCESS_SCRIPT = <<~LUA
+        redis.call("SET", KEYS[1], ARGV[1])
+        return redis.call("EXPIREAT", KEYS[1], ARGV[2])
+      LUA
+      PERSIST_REFRESH_SCRIPT = <<~LUA
+        redis.call("HSET", KEYS[1], "csrf", ARGV[1], "access_expiration", ARGV[2], "access_uid", ARGV[3], "expiration", ARGV[4])
+        return redis.call("EXPIREAT", KEYS[1], ARGV[4])
+      LUA
       # Updates a refresh token only while it exists, so that a refresh which
       # races a flush cannot write the flushed token back.
       UPDATE_REFRESH_SCRIPT = <<~LUA
         if redis.call("EXISTS", KEYS[1]) == 0 then
           return 0
         end
-        redis.call("HMSET", KEYS[1], "csrf", ARGV[1], "access_expiration", ARGV[2], "access_uid", ARGV[3])
+        redis.call("HSET", KEYS[1], "csrf", ARGV[1], "access_expiration", ARGV[2], "access_uid", ARGV[3])
         return 1
       LUA
 
@@ -28,7 +37,7 @@ module JWTSessions
             @storage = configure_redis_client(**options)
           rescue LoadError => e
             msg = "Could not load the 'redis-client' gem, please add it to your gemfile or " \
-                  "configure a different adapter (e.g. JWTSessions.store_adapter = :memory)"
+                  "configure a different adapter (e.g. JWTSessions.token_store = :memory)"
             raise e.class, msg, e.backtrace
           end
         end
@@ -40,9 +49,7 @@ module JWTSessions
       end
 
       def persist_access(uid, csrf, expiration)
-        key = access_key(uid)
-        storage.call("SET", key, csrf)
-        storage.call("EXPIREAT", key, expiration)
+        storage.call("EVAL", PERSIST_ACCESS_SCRIPT, 1, access_key(uid), csrf, expiration)
       end
 
       def fetch_refresh(uid, namespace, first_match = false)
@@ -55,19 +62,20 @@ module JWTSessions
         REFRESH_KEYS
           .each_with_index
           .each_with_object({}) { |(key, index), acc| acc[key] = values[index] }
-          .merge({ namespace: namespace })
+          .merge({ namespace: first_match ? namespace_from_key(key) : namespace })
       end
 
       def persist_refresh(uid:, access_expiration:, access_uid:, csrf:, expiration:, namespace: nil)
-        key = full_refresh_key(uid, namespace)
-        storage.call("HMSET",
-          key,
-          :csrf, csrf,
-          :access_expiration, access_expiration,
-          :access_uid, access_uid,
-          :expiration, expiration
+        storage.call(
+          "EVAL",
+          PERSIST_REFRESH_SCRIPT,
+          1,
+          full_refresh_key(uid, namespace),
+          csrf,
+          access_expiration,
+          access_uid,
+          expiration
         )
-        storage.call("EXPIREAT", key, expiration)
       end
 
       def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: nil)
@@ -84,7 +92,8 @@ module JWTSessions
       end
 
       def all_refresh_tokens(namespace)
-        keys_in_namespace = scan_keys(refresh_key("*", namespace))
+        namespace_pattern = namespace.to_s.empty? ? "*" : escape_pattern(namespace)
+        keys_in_namespace = scan_keys(refresh_key_pattern(namespace_pattern, "*"))
         (keys_in_namespace || []).each_with_object({}) do |key, acc|
           uid = uid_from_key(key)
           # to be able to properly initialize namespaced tokens extract their namespaces
@@ -122,15 +131,16 @@ module JWTSessions
           new_pool(size: pool_size)
       end
 
+      # A database number given in the URL is kept unless redis_db_name is passed explicitly.
       def build_redis_url(redis_host: nil, redis_port: nil, redis_db_name: nil)
-        redis_db_name ||= JWTSessions.redis_db_name
-        return URI.join(JWTSessions.redis_url, redis_db_name).to_s if JWTSessions.redis_url
-
         redis_host ||= JWTSessions.redis_host
         redis_port ||= JWTSessions.redis_port
 
-        redis_base_url = ENV["REDIS_URL"] || "redis://#{redis_host}:#{redis_port}"
-        URI.join(redis_base_url, redis_db_name).to_s
+        uri = URI(JWTSessions.redis_url || ENV["REDIS_URL"] || "redis://#{redis_host}:#{redis_port}")
+        url_db_name = uri.path.delete("/")
+        redis_db_name ||= url_db_name.empty? ? JWTSessions.redis_db_name : url_db_name
+        uri.path = "/#{redis_db_name}"
+        uri.to_s
       end
 
       def full_refresh_key(uid, namespace)
@@ -138,13 +148,15 @@ module JWTSessions
       end
 
       def first_refresh_key(uid)
-        key = full_refresh_key(uid, "*")
-        (scan_keys(key) || []).first
+        (scan_keys(refresh_key_pattern("*", escape_pattern(uid))) || []).first
       end
 
-      def refresh_key(uid, namespace)
-        namespace = "*" if namespace.to_s.empty?
-        full_refresh_key(uid, namespace)
+      def refresh_key_pattern(namespace_pattern, uid_pattern)
+        "#{escape_pattern(prefix)}_#{namespace_pattern}_refresh_#{uid_pattern}"
+      end
+
+      def escape_pattern(value)
+        value.to_s.gsub(/[*?\[\]\\]/) { |char| "\\#{char}" }
       end
 
       def access_key(uid)
@@ -160,7 +172,7 @@ module JWTSessions
       end
 
       def ns_regexp
-        @ns_regexp ||= Regexp.new("#{prefix}_(?<namespace>.+)_refresh")
+        @ns_regexp ||= Regexp.new("#{Regexp.escape(prefix)}_(?<namespace>.+)_refresh")
       end
 
       def scan_keys(key_pattern)

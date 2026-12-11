@@ -1,3 +1,13 @@
+## Unreleased
+
+Fixes:
+
+ - keep the database number from `JWTSessions.redis_url` and `REDIS_URL` instead of replacing it with `redis_db_name`
+ - set Redis keys and their expiration in one step, so a key is never left without a TTL
+ - escape glob characters in namespaces when scanning Redis keys
+ - return the token's own namespace when a refresh token is looked up across all namespaces in Redis
+ - point to `JWTSessions.token_store=` in the error raised when `redis-client` is missing
+
 ## 3.4.1 (December 1, 2026)
 
 Security:
