@@ -204,6 +204,28 @@ class TestRedisStoreAdapter < Minitest::Test
     assert_equal "redis://127.0.0.2:6323/4", adapter.storage.config.server_url
   end
 
+  def test_db_name_in_module_overrides_url_db
+    JWTSessions.redis_db_name = "2"
+
+    ENV["REDIS_URL"] = "redis://locallol:2018/1"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://locallol:2018/2", adapter.storage.config.server_url
+
+    JWTSessions.redis_url = "redis://127.0.0.2:6323/1"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://127.0.0.2:6323/2", adapter.storage.config.server_url
+  ensure
+    ENV.delete("REDIS_URL")
+  end
+
+  def test_reading_default_db_name_keeps_url_db
+    assert_equal "0", JWTSessions.redis_db_name
+
+    JWTSessions.redis_url = "redis://127.0.0.2:6323/3"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://127.0.0.2:6323/3", adapter.storage.config.server_url
+  end
+
   def test_configuration_via_redis_client
     client = Object.new
     adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: client)

@@ -2,7 +2,7 @@
 
 Fixes:
 
- - keep the database number from `JWTSessions.redis_url` and `REDIS_URL` instead of replacing it with `redis_db_name`
+ - keep the database number from `JWTSessions.redis_url` and `REDIS_URL` unless `redis_db_name` is set explicitly
  - set Redis keys and their expiration in one step, so a key is never left without a TTL
  - escape glob characters in namespaces when scanning Redis keys
  - return the token's own namespace when a refresh token is looked up across all namespaces in Redis

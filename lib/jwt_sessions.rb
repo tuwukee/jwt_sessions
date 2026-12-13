@@ -53,8 +53,7 @@ module JWTSessions
       if instance_variables.include?(var_name)
         instance_variable_get(var_name)
       else
-        instance_variable_set(var_name,
-                              const_get("DEFAULT_#{setting.upcase}"))
+        const_get("DEFAULT_#{setting.upcase}")
       end
     end
 
