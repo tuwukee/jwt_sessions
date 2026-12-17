@@ -131,18 +131,20 @@ module JWTSessions
           new_pool(size: pool_size)
       end
 
-      # A database number given in the URL is kept unless redis_db_name is set explicitly.
       def build_redis_url(redis_host: nil, redis_port: nil, redis_db_name: nil)
+        redis_db_name ||= JWTSessions.redis_db_name
+        return join_redis_url(JWTSessions.redis_url, redis_db_name) if JWTSessions.redis_url
+
         redis_host ||= JWTSessions.redis_host
         redis_port ||= JWTSessions.redis_port
 
-        uri = URI(JWTSessions.redis_url || ENV["REDIS_URL"] || "redis://#{redis_host}:#{redis_port}")
-        url_db_name = uri.path.delete("/")
-        if url_db_name.empty? || JWTSessions.instance_variable_defined?(:@redis_db_name)
-          redis_db_name ||= JWTSessions.redis_db_name
-        end
-        uri.path = "/#{redis_db_name || url_db_name}"
-        uri.to_s
+        redis_base_url = ENV["REDIS_URL"] || "redis://#{redis_host}:#{redis_port}"
+        join_redis_url(redis_base_url, redis_db_name)
+      end
+
+      # A trailing slash would make URI.join append the db name to the path instead of replacing it.
+      def join_redis_url(base_url, redis_db_name)
+        URI.join(base_url.sub(%r{/+\z}, ""), redis_db_name).to_s
       end
 
       def full_refresh_key(uid, namespace)
