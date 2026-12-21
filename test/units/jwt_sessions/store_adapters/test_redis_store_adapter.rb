@@ -60,6 +60,63 @@ class TestRedisStoreAdapter < Minitest::Test
     store.destroy_refresh("uid", "update_refresh_after_destroy")
   end
 
+  def test_persist_refresh
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    expiration = Time.now.to_i + 10
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "persist_refresh"
+    )
+
+    assert_equal "csrf", store.fetch_refresh("uid", "persist_refresh")[:csrf]
+    ttl = store.storage.call("TTL", "jwt__persist_refresh_refresh_uid")
+    assert_operator ttl, :>, 0
+    assert_operator ttl, :<=, 10
+  ensure
+    store.destroy_refresh("uid", "persist_refresh")
+  end
+
+  def test_fetch_refresh_first_match_returns_namespace
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "first_match"
+    )
+
+    assert_equal "first_match", store.fetch_refresh("uid", nil, true)[:namespace]
+  ensure
+    store.destroy_refresh("uid", "first_match")
+  end
+
+  def test_all_refresh_tokens_with_wildcards_in_namespace
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    expiration = Time.now.to_i + 3600
+    { "uid1" => "user_1", "uid2" => "user_*" }.each do |uid, namespace|
+      store.persist_refresh(
+        uid: uid,
+        access_expiration: expiration,
+        access_uid: "access_uid",
+        csrf: "csrf",
+        expiration: expiration,
+        namespace: namespace
+      )
+    end
+
+    assert_equal ["uid2"], store.all_refresh_tokens("user_*").keys
+  ensure
+    store.destroy_refresh("uid1", "user_1")
+    store.destroy_refresh("uid2", "user_*")
+  end
+
   def test_error_on_mixed_redis_options
     assert_raises ArgumentError do
       JWTSessions::StoreAdapters::RedisStoreAdapter.new(
@@ -95,6 +152,19 @@ class TestRedisStoreAdapter < Minitest::Test
     ENV.delete("REDIS_URL")
     adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
     assert_equal "redis://127.0.0.1:6379", adapter.storage.config.server_url
+  end
+
+  def test_url_with_trailing_slash_after_db
+    ENV["REDIS_URL"] = "redis://locallol:2018/1/"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://locallol:2018", adapter.storage.config.server_url
+
+    JWTSessions.redis_url = "redis://127.0.0.2:6323/1/"
+    JWTSessions.redis_db_name = "2"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://127.0.0.2:6323/2", adapter.storage.config.server_url
+  ensure
+    ENV.delete("REDIS_URL")
   end
 
   def test_configuration_via_host_port_and_db
