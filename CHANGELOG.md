@@ -1,4 +1,4 @@
-## Unreleased
+## 3.4.2 (December 21, 2026)
 
 Fixes:
 
@@ -7,6 +7,10 @@ Fixes:
  - escape glob characters in namespaces when scanning Redis keys
  - return the token's own namespace when a refresh token is looked up across all namespaces in Redis
  - point to `JWTSessions.token_store=` in the error raised when `redis-client` is missing
+
+Support:
+
+ - the Redis store adapter uses `HSET` with multiple fields instead of `HMSET`, which requires Redis 4.0 or newer
 
 ## 3.4.1 (December 1, 2026)
 
