@@ -62,7 +62,7 @@ module JWTSessions
         namespace_keys = namespace.nil? ? storage.keys : [namespace]
 
         namespace_keys.each_with_object({}) do |namespace_key, acc|
-          select_keys(storage[namespace_key]["refresh"], acc)
+          select_keys(storage[namespace_key]["refresh"], namespace_key, acc)
         end
       end
 
@@ -86,13 +86,15 @@ module JWTSessions
         storage[namespace]["refresh"].store(key, updated_refresh)
       end
 
-      def select_keys(keys_hash, acc)
+      # returns the namespace along with the token attributes, the same way the Redis adapter does,
+      # so that a token found across all namespaces can be destroyed or updated in its own namespace
+      def select_keys(keys_hash, namespace_key, acc)
         keys_hash.keys.each do |uid|
           value = keys_hash[uid]
           if value[:expiration] && value[:expiration] < Time.now.to_i
-            keys_hash.delete(key)
+            keys_hash.delete(uid)
           else
-            acc[uid] = value
+            acc[uid] = value.merge(namespace: namespace_key.empty? ? nil : namespace_key)
           end
         end
 

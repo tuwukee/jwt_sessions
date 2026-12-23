@@ -1,3 +1,14 @@
+## 3.4.3 (December 23, 2026)
+
+Security:
+
+ - **Security fix** (severity: Low). With the memory token store, `Session.flush_all` did not revoke refresh tokens of namespaced sessions. See the [GitHub security advisory](https://github.com/tuwukee/jwt_sessions/security/advisories/GHSA-mfgg-9wqv-c5hw) for details.
+
+Fixes:
+
+ - return the namespace of each refresh token from `all_refresh_tokens` of the memory store, the same way the Redis store does
+ - do not raise `NameError` when the memory store drops an expired refresh token while listing the tokens
+
 ## 3.4.2 (December 21, 2026)
 
 Fixes:

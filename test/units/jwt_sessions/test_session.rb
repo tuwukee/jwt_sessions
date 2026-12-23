@@ -359,4 +359,53 @@ class TestSession < Minitest::Test
       JWTSessions::RefreshToken.find(refresh_token.uid, JWTSessions.token_store, nil).token
     end
   end
+
+  def test_flush_all_revokes_namespaced_refresh_token_in_redis_store
+    assert_flush_all_revokes_namespaced_refresh_token(JWTSessions.token_store)
+  end
+
+  def test_flush_all_revokes_namespaced_refresh_token_in_memory_store
+    assert_flush_all_revokes_namespaced_refresh_token(JWTSessions::StoreAdapters.build_by_name(:memory))
+  end
+
+  def test_flush_all_revokes_sessions_of_all_namespaces_in_redis_store
+    assert_flush_all_revokes_sessions_of_all_namespaces(JWTSessions.token_store)
+  end
+
+  def test_flush_all_revokes_sessions_of_all_namespaces_in_memory_store
+    assert_flush_all_revokes_sessions_of_all_namespaces(JWTSessions::StoreAdapters.build_by_name(:memory))
+  end
+
+  private
+
+  def assert_flush_all_revokes_namespaced_refresh_token(store)
+    JWTSessions::Session.flush_all(store) # the shared Redis store already holds the session from setup
+    namespaced = JWTSessions::Session.new(payload: payload, namespace: "acct-7", store: store)
+    refresh = namespaced.login[:refresh]
+    uid = JWTSessions::Token.decode(refresh).first.fetch("uid")
+
+    assert_equal 1, JWTSessions::Session.flush_all(store)
+
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::Session.new(payload: payload, namespace: "acct-7", store: store).refresh(refresh)
+    end
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::RefreshToken.find(uid, store, nil, first_match: true)
+    end
+  end
+
+  def assert_flush_all_revokes_sessions_of_all_namespaces(store)
+    JWTSessions::Session.flush_all(store)
+    refresh_tokens = [nil, "acct-1", "acct-2"].to_h do |namespace|
+      [namespace, JWTSessions::Session.new(payload: payload, namespace: namespace, store: store).login[:refresh]]
+    end
+
+    assert_equal 3, JWTSessions::Session.flush_all(store)
+
+    refresh_tokens.each do |namespace, refresh|
+      assert_raises JWTSessions::Errors::Unauthorized, "namespace: #{namespace.inspect}" do
+        JWTSessions::Session.new(payload: payload, namespace: namespace, store: store).refresh(refresh)
+      end
+    end
+  end
 end

@@ -135,4 +135,40 @@ class TestMemoryStoreAdapter < Minitest::Test
     store.destroy_access("uid")
     assert_equal({}, store.fetch_access("uid"))
   end
+
+  def test_all_refresh_tokens_report_their_namespace
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "ns"
+    )
+
+    assert_equal "ns", store.all_refresh_tokens(nil).fetch("uid")[:namespace]
+  end
+
+  def test_all_refresh_tokens_skips_expired_tokens
+    # persisting a token purges the expired ones of its namespace, so the active token goes first
+    store.persist_refresh(
+      uid: "active",
+      access_expiration: Time.now.to_i + 3600,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: Time.now.to_i + 3600,
+      namespace: "ns"
+    )
+    store.persist_refresh(
+      uid: "expired",
+      access_expiration: Time.now.to_i - 10,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: Time.now.to_i - 10,
+      namespace: "ns"
+    )
+
+    assert_equal ["active"], store.all_refresh_tokens(nil).keys
+  end
 end

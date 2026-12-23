@@ -218,4 +218,21 @@ class TestRedisStoreAdapter < Minitest::Test
     assert_operator ttl, :<=, 10
     adapter.storage.call("DEL", "jwt__access_test_access_token_exp")
   end
+
+  def test_all_refresh_tokens_report_their_namespace
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "all_namespaces"
+    )
+
+    assert_equal "all_namespaces", store.all_refresh_tokens(nil).fetch("uid")[:namespace]
+  ensure
+    store.destroy_refresh("uid", "all_namespaces")
+  end
 end
