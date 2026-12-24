@@ -7,6 +7,7 @@ module JWTSessions
 
       REFRESH_KEYS = %i[csrf access_uid access_expiration expiration].freeze
       DEFAULT_POOL_SIZE = 5
+      DEFAULT_SCAN_COUNT = 1000
       # Sets the value and its expiration together, so that a key is never left without a TTL.
       PERSIST_ACCESS_SCRIPT = <<~LUA
         redis.call("SET", KEYS[1], ARGV[1])
@@ -17,17 +18,24 @@ module JWTSessions
         return redis.call("EXPIREAT", KEYS[1], ARGV[4])
       LUA
       # Updates a refresh token only while it exists, so that a refresh which
-      # races a flush cannot write the flushed token back.
+      # races a flush cannot write the flushed token back. With an expected access uid (ARGV[4]),
+      # updates it only while it is linked to that access token, so that two refreshes cannot both succeed.
       UPDATE_REFRESH_SCRIPT = <<~LUA
         if redis.call("EXISTS", KEYS[1]) == 0 then
+          return 0
+        end
+        if ARGV[4] ~= "" and redis.call("HGET", KEYS[1], "access_uid") ~= ARGV[4] then
           return 0
         end
         redis.call("HSET", KEYS[1], "csrf", ARGV[1], "access_expiration", ARGV[2], "access_uid", ARGV[3])
         return 1
       LUA
 
-      def initialize(token_prefix: JWTSessions.token_prefix, redis_client: nil, **options)
+      def initialize(
+        token_prefix: JWTSessions.token_prefix, redis_client: nil, scan_count: DEFAULT_SCAN_COUNT, **options
+      )
         @prefix = token_prefix
+        @scan_count = positive_integer(scan_count, "scan_count")
 
         if redis_client
           @storage = redis_client
@@ -78,7 +86,7 @@ module JWTSessions
         )
       end
 
-      def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: nil)
+      def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: nil, expected_access_uid: nil)
         updated = storage.call(
           "EVAL",
           UPDATE_REFRESH_SCRIPT,
@@ -86,7 +94,8 @@ module JWTSessions
           full_refresh_key(uid, namespace),
           csrf,
           access_expiration,
-          access_uid
+          access_uid,
+          expected_access_uid.to_s
         )
         updated == 1
       end
@@ -114,6 +123,14 @@ module JWTSessions
       end
 
       private
+
+      # an Integer, or a String with a decimal number (e.g. from ENV)
+      def positive_integer(value, name)
+        number = value.is_a?(String) ? Integer(value, 10, exception: false) : value
+        return number if number.is_a?(Integer) && number.positive?
+
+        raise ArgumentError, "#{name} must be a positive integer"
+      end
 
       def configure_redis_client(redis_url: nil, redis_host: nil, redis_port: nil, redis_db_name: nil, **options)
         if redis_url && (redis_host || redis_port || redis_db_name)
@@ -152,7 +169,11 @@ module JWTSessions
       end
 
       def first_refresh_key(uid)
-        (scan_keys(refresh_key_pattern("*", escape_pattern(uid))) || []).first
+        # a session without a namespace is found by its key, without scanning the database
+        key = full_refresh_key(uid, nil)
+        return key if storage.call("EXISTS", key) == 1
+
+        scan_keys(refresh_key_pattern("*", escape_pattern(uid)), first_match: true).first
       end
 
       def refresh_key_pattern(namespace_pattern, uid_pattern)
@@ -179,15 +200,15 @@ module JWTSessions
         @ns_regexp ||= Regexp.new("#{Regexp.escape(prefix)}_(?<namespace>.+)_refresh")
       end
 
-      def scan_keys(key_pattern)
+      def scan_keys(key_pattern, first_match: false)
         cursor = 0
         all_keys = []
 
         loop do
-          cursor, keys = storage.call("SCAN", cursor, match: key_pattern, count: 1000)
+          cursor, keys = storage.call("SCAN", cursor, match: key_pattern, count: @scan_count)
           all_keys |= keys
 
-          break if cursor == "0"
+          break if cursor == "0" || (first_match && all_keys.any?)
         end
 
         all_keys

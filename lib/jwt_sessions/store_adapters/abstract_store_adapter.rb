@@ -22,7 +22,9 @@ module JWTSessions
 
       # Return false when the refresh token no longer exists. A refresh then
       # fails instead of writing back a token that a flush has just removed.
-      def update_refresh(_uid:, _access_expiration:, _access_uid:, _csrf:, _namespace:)
+      # When expected_access_uid is given, also return false (and do not update) unless the stored
+      # access_uid equals it, atomically, so that two concurrent refreshes cannot both succeed.
+      def update_refresh(_uid:, _access_expiration:, _access_uid:, _csrf:, _namespace:, _expected_access_uid: nil)
         raise NotImplementedError
       end
 

@@ -7,6 +7,7 @@ module JWTSessions
 
       def initialize(**options)
         raise ArgumentError, "Memory store doesn't support any options" if options.any?
+        @update_lock = Mutex.new
         @storage = Hash.new do |h, k|
           h[k] = Hash.new { |hh, kk| hh[kk] = {} }
         end
@@ -26,7 +27,7 @@ module JWTSessions
         if first_match
           storage.keys.each do |namespace_key|
             val = value_if_not_expired(uid, "refresh", namespace_key)
-            return val unless val.empty?
+            return val.merge(namespace: namespace_key.empty? ? nil : namespace_key) unless val.empty?
           end
           {}
         else
@@ -45,17 +46,22 @@ module JWTSessions
         )
       end
 
-      def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: "")
-        return false if value_if_not_expired(uid, "refresh", namespace.to_s).empty?
+      # the check and the update happen under a lock, so that concurrent refreshes cannot both succeed
+      def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: "", expected_access_uid: nil)
+        @update_lock.synchronize do
+          current = value_if_not_expired(uid, "refresh", namespace.to_s)
+          return false if current.empty?
+          return false if expected_access_uid && current[:access_uid].to_s != expected_access_uid.to_s
 
-        update_refresh_fields(
-          uid,
-          namespace.to_s,
-          csrf: csrf,
-          access_expiration: access_expiration,
-          access_uid: access_uid
-        )
-        true
+          update_refresh_fields(
+            uid,
+            namespace.to_s,
+            csrf: csrf,
+            access_expiration: access_expiration,
+            access_uid: access_uid
+          )
+          true
+        end
       end
 
       def all_refresh_tokens(namespace)

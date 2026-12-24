@@ -171,4 +171,36 @@ class TestMemoryStoreAdapter < Minitest::Test
 
     assert_equal ["active"], store.all_refresh_tokens(nil).keys
   end
+
+  def test_fetch_refresh_first_match_returns_namespace
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "ns"
+    )
+
+    assert_equal "ns", store.fetch_refresh("uid", nil, true)[:namespace]
+
+    JWTSessions.signing_key = "abcdefghijklmnopqrstuvwxyzABCDEF"
+    JWTSessions::RefreshToken.find("uid", store, nil, first_match: true).destroy
+    assert_equal({}, store.fetch_refresh("uid", "ns"))
+  end
+
+  def test_update_refresh_with_expected_access_uid
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid", access_expiration: expiration, access_uid: "access_uid", csrf: "csrf", expiration: expiration
+    )
+    fields = { uid: "uid", access_expiration: expiration, access_uid: "new_access_uid", csrf: "csrf2" }
+
+    refute store.update_refresh(**fields, expected_access_uid: "other_access_uid")
+    assert_equal "access_uid", store.fetch_refresh("uid", "")[:access_uid]
+
+    assert store.update_refresh(**fields, expected_access_uid: "access_uid")
+    assert_equal "new_access_uid", store.fetch_refresh("uid", "")[:access_uid]
+  end
 end

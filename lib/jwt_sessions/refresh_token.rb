@@ -69,17 +69,24 @@ module JWTSessions
       end
     end
 
-    def update(access_uid, access_expiration, csrf)
+    # With expected_access_uid, the refresh token is updated only if it is still linked to that access token
+    def update(access_uid, access_expiration, csrf, expected_access_uid: nil)
       @csrf              = csrf
       @access_uid        = access_uid
       @access_expiration = access_expiration
-      store.update_refresh(
-        uid: uid,
-        access_expiration: access_expiration,
-        access_uid: access_uid,
-        csrf: csrf,
-        namespace: namespace
-      )
+      fields = {
+        uid: uid, access_expiration: access_expiration, access_uid: access_uid, csrf: csrf, namespace: namespace
+      }
+      return store.update_refresh(**fields) unless expected_access_uid
+
+      begin
+        store.update_refresh(**fields, expected_access_uid: expected_access_uid)
+      rescue ArgumentError => e
+        # store adapters written for earlier versions do not accept expected_access_uid
+        raise unless e.message.include?("expected_access_uid")
+
+        store.update_refresh(**fields)
+      end
     end
 
     def destroy

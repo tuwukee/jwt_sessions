@@ -1,3 +1,25 @@
+## 3.5.0 (December 24, 2026)
+
+Security:
+
+ - **Security fix** (severity: Medium). Refresh by access accepted an already used access token. See the [GitHub security advisory](https://github.com/tuwukee/jwt_sessions/security/advisories/GHSA-5qv4-9p7f-j7hj).
+
+Changes:
+
+ - `refresh_by_access_payload` rejects an already used access token, including retries and concurrent refreshes
+ - after `flush_namespaced_access_tokens`, a session can be refreshed only with its refresh token
+ - `flush_by_access_payload` rejects an already used access token
+ - store adapters: `update_refresh` accepts `expected_access_uid:` (adapters without it keep working, without the concurrency check)
+ - the Redis store finds the refresh token of a session without a namespace by its key, instead of scanning the database
+ - the Redis store stops scanning once it finds the refresh token of a namespaced session
+ - add the `scan_count` option of the Redis store (default 1000)
+ - add `benchmark/sessions.rb`, a local benchmark of the session operations with Redis
+
+Fixes:
+
+ - return the token's own namespace when a refresh token is looked up across all namespaces in the memory store
+ - `Session#valid_access_request?` looks up the refresh token in the session's store
+
 ## 3.4.3 (December 23, 2026)
 
 Security:

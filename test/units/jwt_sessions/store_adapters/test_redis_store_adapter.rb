@@ -2,8 +2,30 @@
 
 require "minitest/autorun"
 require "jwt_sessions"
+require "redis-client"
+require "securerandom"
 
 class TestRedisStoreAdapter < Minitest::Test
+  # Records the Redis commands sent through it, and their replies
+  class CommandRecorder
+    attr_reader :commands, :calls
+
+    def initialize(client)
+      @client = client
+      @commands = []
+      @calls = []
+    end
+
+    def call(*args, **kwargs)
+      @commands << args.first.to_s.upcase
+      @client.call(*args, **kwargs).tap { |reply| @calls << [args, kwargs, reply] }
+    end
+
+    def scans
+      @calls.select { |args, _, _| args.first.to_s.upcase == "SCAN" }
+    end
+  end
+
   def teardown
     JWTSessions.remove_instance_variable(:@redis_host) if JWTSessions.instance_variable_defined?(:@redis_host)
     JWTSessions.remove_instance_variable(:@redis_port) if JWTSessions.instance_variable_defined?(:@redis_port)
@@ -93,6 +115,7 @@ class TestRedisStoreAdapter < Minitest::Test
     )
 
     assert_equal "first_match", store.fetch_refresh("uid", nil, true)[:namespace]
+    assert_equal({}, store.fetch_refresh("missing_uid", nil, true))
   ensure
     store.destroy_refresh("uid", "first_match")
   end
@@ -234,5 +257,97 @@ class TestRedisStoreAdapter < Minitest::Test
     assert_equal "all_namespaces", store.all_refresh_tokens(nil).fetch("uid")[:namespace]
   ensure
     store.destroy_refresh("uid", "all_namespaces")
+  end
+
+  def test_fetch_refresh_first_match_without_namespace_does_not_scan
+    client = CommandRecorder.new(RedisClient.new)
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: client)
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: "uid",
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration
+    )
+    client.commands.clear
+
+    assert_equal "access_uid", store.fetch_refresh("uid", nil, true)[:access_uid]
+    assert_nil store.fetch_refresh("uid", nil, true)[:namespace]
+    refute_includes client.commands, "SCAN"
+  ensure
+    store&.destroy_refresh("uid", nil)
+  end
+
+  def test_fetch_refresh_first_match_stops_scanning_at_the_first_match
+    uid = SecureRandom.uuid
+    client = CommandRecorder.new(RedisClient.new)
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: client, scan_count: 10)
+    client.call("MSET", *(1..500).flat_map { |i| ["jwt_filler_#{i}", "x"] })
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: uid,
+      access_expiration: expiration,
+      access_uid: "access_uid",
+      csrf: "csrf",
+      expiration: expiration,
+      namespace: "stop_early"
+    )
+    client.calls.clear
+
+    assert_equal "access_uid", store.fetch_refresh(uid, nil, true)[:access_uid]
+    replies = client.scans.map { |_, _, (_cursor, keys)| keys }
+    assert_equal ["jwt__stop_early_refresh_#{uid}"], replies.last
+    assert replies[0...-1].all?(&:empty?)
+  ensure
+    store&.destroy_refresh(uid, "stop_early")
+    RedisClient.new.call("DEL", *(1..500).map { |i| "jwt_filler_#{i}" })
+  end
+
+  def test_scan_count
+    [5000, "5000"].each do |scan_count|
+      client = CommandRecorder.new(RedisClient.new)
+      store = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: client, scan_count: scan_count)
+
+      store.all_refresh_tokens(nil)
+
+      assert client.scans.any?, scan_count.inspect
+      assert client.scans.all? { |_, kwargs, _| kwargs[:count] == 5000 }, scan_count.inspect
+    end
+  end
+
+  def test_default_scan_count
+    client = CommandRecorder.new(RedisClient.new)
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: client)
+
+    store.all_refresh_tokens(nil)
+
+    assert client.scans.all? { |_, kwargs, _| kwargs[:count] == 1000 }
+  end
+
+  def test_error_on_invalid_scan_count
+    [0, -1, 1.5, "0", "1.5", "0x10", "many", nil].each do |scan_count|
+      assert_raises ArgumentError, scan_count.inspect do
+        JWTSessions::StoreAdapters::RedisStoreAdapter.new(scan_count: scan_count)
+      end
+    end
+  end
+
+  def test_update_refresh_with_expected_access_uid
+    store = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    uid = SecureRandom.uuid
+    expiration = Time.now.to_i + 3600
+    store.persist_refresh(
+      uid: uid, access_expiration: expiration, access_uid: "access_uid", csrf: "csrf", expiration: expiration
+    )
+    fields = { uid: uid, access_expiration: expiration, access_uid: "new_access_uid", csrf: "csrf2" }
+
+    refute store.update_refresh(**fields, expected_access_uid: "other_access_uid")
+    assert_equal "access_uid", store.fetch_refresh(uid, nil)[:access_uid]
+
+    assert store.update_refresh(**fields, expected_access_uid: "access_uid")
+    assert_equal "new_access_uid", store.fetch_refresh(uid, nil)[:access_uid]
+  ensure
+    store&.destroy_refresh(uid, nil)
   end
 end

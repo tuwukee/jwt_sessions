@@ -2,8 +2,16 @@
 
 require "minitest/autorun"
 require "jwt_sessions"
+require "delegate"
 
 class TestSession < Minitest::Test
+  # A store adapter written for earlier versions, without expected_access_uid in update_refresh
+  class LegacyStore < JWTSessions::StoreAdapters::MemoryStoreAdapter
+    def update_refresh(uid:, access_expiration:, access_uid:, csrf:, namespace: "")
+      super
+    end
+  end
+
   attr_reader :session, :payload, :tokens
   LOGIN_KEYS = %i[access access_expires_at csrf refresh refresh_expires_at].freeze
   REFRESH_KEYS = %i[access access_expires_at csrf].freeze
@@ -245,6 +253,32 @@ class TestSession < Minitest::Test
     end
   end
 
+  def test_flush_by_access_payload_with_already_used_access_token
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+    JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true).refresh_by_access_payload
+
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true).flush_by_access_payload
+    end
+    assert JWTSessions::RefreshToken.find(access_payload["ruid"], JWTSessions.token_store, nil)
+  end
+
+  # after flush_namespaced_access_tokens no access token is the latest one, any of them can log out
+  def test_flush_by_access_payload_after_flush_namespaced_access_tokens
+    session = JWTSessions::Session.new(payload: payload, namespace: "ns", refresh_by_access_allowed: true)
+    access_payload = JWTSessions::Token.decode(session.login[:access]).first
+    session.flush_namespaced_access_tokens
+
+    flushed = JWTSessions::Session.new(payload: access_payload, namespace: "ns", refresh_by_access_allowed: true)
+                                  .flush_by_access_payload
+
+    assert_equal 1, flushed
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::RefreshToken.find(access_payload["ruid"], JWTSessions.token_store, "ns")
+    end
+  end
+
   def test_flush_by_uid
     refresh_token = @session.instance_variable_get(:"@_refresh")
     uid = refresh_token.uid
@@ -304,7 +338,7 @@ class TestSession < Minitest::Test
   def test_refresh_after_flush_namespaced_access_tokens
     namespace = "test_namespace"
     session = JWTSessions::Session.new(payload: payload, namespace: namespace, refresh_by_access_allowed: true)
-    session.login
+    tokens = session.login
 
     session.flush_namespaced_access_tokens
     ruid = session.instance_variable_get(:"@_refresh").uid
@@ -312,18 +346,78 @@ class TestSession < Minitest::Test
     assert_equal "0", refresh_token.access_uid
     assert_equal "0", refresh_token.access_expiration
 
-    # allows to refresh with un-expired but flushed access token payload
-    session.refresh_by_access_payload do
-      raise JWTSessions::Errors::Unauthorized
+    # the flushed access token can no longer be used for a refresh, the refresh token can
+    assert_raises JWTSessions::Errors::Unauthorized do
+      session.refresh_by_access_payload
     end
-    auid = session.instance_variable_get(:"@_access").uid
-    access_token = JWTSessions::AccessToken.find(auid, JWTSessions.token_store)
-    refresh_token = JWTSessions::RefreshToken.find(ruid, JWTSessions.token_store, namespace)
+    refreshed = JWTSessions::Session.new(payload: payload, namespace: namespace).refresh(tokens[:refresh])
+    assert_equal REFRESH_KEYS, refreshed.keys.sort
+  end
 
-    assert "0" != access_token.uid
-    assert "0" != access_token.expiration
-    assert_equal access_token.uid.to_s, refresh_token.access_uid
-    assert_equal access_token.expiration.to_s, refresh_token.access_expiration
+  def test_valid_access_request_with_custom_store
+    store = JWTSessions::StoreAdapters.build_by_name(:memory)
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true, store: store).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+
+    assert JWTSessions::Session.new(store: store).valid_access_request?(tokens[:csrf], access_payload)
+  end
+
+  def test_refresh_by_access_payload_with_already_used_access_token
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+    JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true).refresh_by_access_payload
+
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true).refresh_by_access_payload
+    end
+  end
+
+  def test_concurrent_refresh_by_access_payload_in_redis_store
+    assert_concurrent_refresh_by_access_is_rejected(JWTSessions.token_store)
+  end
+
+  def test_concurrent_refresh_by_access_payload_in_memory_store
+    assert_concurrent_refresh_by_access_is_rejected(JWTSessions::StoreAdapters.build_by_name(:memory))
+  end
+
+  def test_concurrent_refresh_by_access_payload_with_delegating_store
+    assert_concurrent_refresh_by_access_is_rejected(
+      JWTSessions::StoreAdapters.build_by_name(:memory), wrap: ->(store) { SimpleDelegator.new(store) }
+    )
+  end
+
+  def test_concurrent_refresh_by_access_payload_in_memory_store_with_threads
+    store = JWTSessions::StoreAdapters.build_by_name(:memory)
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true, store: store).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+    # a slow write, so that the other thread runs between the check and the write
+    store.define_singleton_method(:update_refresh_fields) do |*args|
+      sleep 0.05
+      super(*args)
+    end
+
+    results = Array.new(2) do
+      Thread.new do
+        JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true, store: store)
+                            .refresh_by_access_payload
+        :refreshed
+      rescue JWTSessions::Errors::Unauthorized
+        :rejected
+      end
+    end.map(&:value)
+
+    assert_equal %i[refreshed rejected], results.sort
+  end
+
+  def test_refresh_by_access_payload_with_store_adapter_of_earlier_versions
+    store = LegacyStore.new
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true, store: store).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+
+    refreshed = JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true, store: store)
+                                    .refresh_by_access_payload
+
+    assert_equal REFRESH_KEYS, refreshed.keys.sort
   end
 
   def test_flush_namespaced_access_tokens_after_flush_namespaced
@@ -377,6 +471,23 @@ class TestSession < Minitest::Test
   end
 
   private
+
+  # Another request refreshes with the same access token right before this one writes the new tokens
+  def assert_concurrent_refresh_by_access_is_rejected(store, wrap: ->(racing_store) { racing_store })
+    tokens = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true, store: store).login
+    access_payload = JWTSessions::Token.decode(tokens[:access]).first
+    racing_store = store.dup
+    racing_store.define_singleton_method(:update_refresh) do |**fields|
+      JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true, store: store)
+                          .refresh_by_access_payload
+      super(**fields)
+    end
+
+    assert_raises JWTSessions::Errors::Unauthorized do
+      JWTSessions::Session.new(payload: access_payload, refresh_by_access_allowed: true, store: wrap.call(racing_store))
+                          .refresh_by_access_payload
+    end
+  end
 
   def assert_flush_all_revokes_namespaced_refresh_token(store)
     JWTSessions::Session.flush_all(store) # the shared Redis store already holds the session from setup

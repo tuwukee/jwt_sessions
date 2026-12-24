@@ -6,3 +6,4 @@ test/support/.DS_Store
 Gemfile.lock
 .DS_Store
 dump.rdb
+scratch/

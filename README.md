@@ -27,6 +27,7 @@ XSS/CSRF safe JWT auth designed for SPA
         - [Sessions namespace](#sessions-namespace)
         - [Logout](#logout)
   - [Examples](#examples)
+  - [All settings](#all-settings)
   - [Contributing](#contributing)
   - [License](#license)
 
@@ -350,7 +351,7 @@ List of configurable settings with their default values.
 
 In order to configure a token store you should set up a store adapter in a following way: `JWTSessions.token_store = :redis, { redis_url: 'redis://127.0.0.1:6379/0' }` (options can be omitted). Currently supported stores are `:redis` and `:memory`. Please note, that if you want to use Redis as a store then you should have `redis-client` gem listed in your Gemfile. If you do not configure the adapter explicitly, this gem will try to load `redis-client` and use it. Otherwise it will fall back to a `memory` adapter.
 
-Memory store only accepts a `prefix` (used for Redis db keys). Here is a default configuration for Redis:
+Memory store doesn't accept any options. Here is a default configuration for Redis:
 
 ```ruby
 JWTSessions.token_store = :redis, {
@@ -384,6 +385,12 @@ If you already have a configured Redis client, you can pass it among the options
 
 ```ruby
 JWTSessions.token_store = :redis, {redis_client: redis_pool}
+```
+
+Refresh tokens of namespaced sessions are looked up with `SCAN`, and `flush_namespaced` and `flush_all` scan as well, which takes longer the more keys the Redis database has. `scan_count` (default 1000) sets the number of keys per `SCAN` call: a higher value means fewer round trips, but each call blocks Redis for longer. A dedicated Redis database for the sessions keeps the scans short.
+
+```ruby
+JWTSessions.token_store = :redis, { redis_url: "redis://localhost:6379/1", scan_count: 10_000 }
 ```
 
 ##### JWT signature
@@ -516,12 +523,12 @@ tokens  = session.refresh_by_access_payload
 ```
 
 In case of a stolen (but genuine) access token and successful refresh performed by an attacker the original user will have to logout. \
-To protect the endpoint use the before_action `authorize_refresh_by_access_request!`. \
+To protect the endpoint use the before_action `authorize_refresh_by_access_request!`. `refresh_by_access_payload` rejects access tokens which were already used for a refresh. \
 Refresh should be performed once the access token is already expired and we need to use the `claimless_payload` method in order to skip JWT expiration validation (and other claims) in order to proceed. The signature of the token is always verified. Never build the payload for `refresh_by_access_payload` from a token which has not passed signature verification (e.g. `JWT.decode(token, nil, false)`).
 
 Optionally `refresh_by_access_payload` accepts a block argument (the same way `refresh` method does).
-The block will be called if the refresh action is performed before the access token is expired.
-Thereby it's possible to prohibit users from making refresh calls while their access token is still active.
+The block is called when the access token is not expired yet or was already used for a refresh. Raise in the block to reject the refresh.
+Without a block, an already used access token is always rejected.
 
 ```ruby
 tokens = session.refresh_by_access_payload do
@@ -550,6 +557,8 @@ end
 
 ```
 
+For namespaced sessions pass the same `namespace:` to `JWTSessions::Session.new`. The authorization helpers always use `JWTSessions.token_store`.
+
 For the cases when an endpoint must support only one specific token transport the following auth methods can be used instead:
 
 ```ruby
@@ -563,7 +572,7 @@ There is a security recommendation regarding the usage of refresh tokens: only p
 Sessions are always defined by a pair of tokens and there cannot be multiple access tokens for a single refresh token. Simultaneous usage of the refresh token by multiple users can be easily noticed as refresh will be performed before the expiration of the access token by one of the users. As a result, `refresh` method of the `Session` class supports an optional block as one of its arguments which will be executed only in case of refresh being performed before the expiration of the access token.
 
 ```ruby
-session = JwtSessions::Session.new(payload: payload)
+session = JWTSessions::Session.new(payload: payload)
 session.refresh(refresh_token) { |refresh_token_uid, access_token_expiration| ... }
 ```
 
@@ -622,6 +631,8 @@ Flush access tokens only:
 session = JWTSessions::Session.new(namespace: "ie-sessions")
 session.flush_namespaced_access_tokens # will flush all access tokens which belong to the same namespace, but will keep refresh tokens
 ```
+
+After that the sessions can be refreshed only with their refresh tokens, a refresh by access is rejected.
 
 Force flush of all app sessions:
 
@@ -688,6 +699,71 @@ class ResourcesController < ApplicationController
 end
 ```
 
+## All settings
+
+Every setting with an example value (defaults are marked). The sections above describe them.
+
+```ruby
+# JWT signature
+JWTSessions.algorithm   = "HS256"            # default
+JWTSessions.signing_key = "secret"           # HMAC algorithms
+# JWTSessions.private_key = OpenSSL::PKey::RSA.generate(2048)  # other algorithms, instead of signing_key
+# JWTSessions.public_key  = JWTSessions.private_key.public_key
+
+# claims checked when a token is decoded, besides exp; the expected values come from token_claims or *_claims
+JWTSessions.jwt_options[:verify_iss] = false # default
+JWTSessions.jwt_options[:verify_sub] = false # default
+JWTSessions.jwt_options[:verify_iat] = false # default
+JWTSessions.jwt_options[:verify_aud] = false # default
+JWTSessions.jwt_options[:leeway]     = 30    # seconds, default 0
+
+# expiration, in seconds
+JWTSessions.access_exp_time  = 3600          # default
+JWTSessions.refresh_exp_time = 604800        # default
+
+# request headers and cookies
+JWTSessions.access_header  = "Authorization" # default
+JWTSessions.refresh_header = "X-Refresh-Token" # default
+JWTSessions.csrf_header    = "X-CSRF-Token"  # default
+JWTSessions.access_cookie  = "jwt_access"    # default
+JWTSessions.refresh_cookie = "jwt_refresh"   # default
+
+# Redis defaults, used by token_store below unless it sets them; set them before token_store
+JWTSessions.redis_url     = "redis://127.0.0.1:6379" # else ENV["REDIS_URL"], else redis_host and redis_port
+JWTSessions.redis_host    = "127.0.0.1"      # default
+JWTSessions.redis_port    = "6379"           # default
+JWTSessions.redis_db_name = "0"              # default
+JWTSessions.token_prefix  = "jwt_"           # default
+
+# token store: :redis (default) or :memory (no options)
+JWTSessions.token_store = :redis, {
+  redis_url: "redis://127.0.0.1:6379/0",     # or redis_host:, redis_port:, redis_db_name:
+  token_prefix: "jwt_",
+  pool_size: 5,                              # default
+  scan_count: 1000,                          # default
+  read_timeout: 1.5                          # any other redis-client option
+  # redis_client: redis_pool                 # an existing redis-client pool instead of the options above
+}
+
+# per session
+JWTSessions::Session.new(
+  payload: { user_id: 1, aud: ["admin"] },   # access token payload
+  refresh_payload: { user_id: 1, aud: ["admin"] }, # refresh token payload
+  namespace: "user-1",
+  refresh_by_access_allowed: true,
+  access_exp: 900,                           # instead of access_exp_time
+  refresh_exp: 86400,                        # instead of refresh_exp_time
+  access_claims: { aud: "admin", verify_aud: true },
+  refresh_claims: { aud: "admin", verify_aud: true },
+  store: JWTSessions.token_store             # default
+)
+
+# per controller, claims checked by the authorization helpers
+def token_claims
+  { aud: ["admin"], verify_aud: true, exp_leeway: 15 }
+end
+```
+
 ## Contributing
 
 Fork & Pull Request. \
@@ -699,6 +775,8 @@ For example, with Homebrew:
 ```
 brew install libsodium
 ```
+
+To measure the latency of session operations with Redis, see [benchmark/sessions.rb](benchmark/sessions.rb).
 
 ## License
 
