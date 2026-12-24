@@ -7,6 +7,10 @@ on:
       - main
   pull_request:
 
+# the jobs only check out the code and run the tests
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

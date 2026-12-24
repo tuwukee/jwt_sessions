@@ -21,7 +21,7 @@ Gem::Specification.new do |s|
 
   s.metadata      = {
     "homepage_uri"    => "https://github.com/tuwukee/jwt_sessions",
-    "changelog_uri"   => "https://github.com/tuwukee/jwt_sessions/blob/master/CHANGELOG.md",
+    "changelog_uri"   => "https://github.com/tuwukee/jwt_sessions/blob/main/CHANGELOG.md",
     "source_code_uri" => "https://github.com/tuwukee/jwt_sessions",
     "bug_tracker_uri" => "https://github.com/tuwukee/jwt_sessions/issues"
   }

@@ -190,6 +190,23 @@ class TestRedisStoreAdapter < Minitest::Test
     ENV.delete("REDIS_URL")
   end
 
+  def test_url_with_several_trailing_slashes_after_db
+    JWTSessions.redis_url = "redis://127.0.0.2:6323/1///"
+    JWTSessions.redis_db_name = "2"
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new
+    assert_equal "redis://127.0.0.2:6323/2", adapter.storage.config.server_url
+  end
+
+  # removing the trailing slashes takes linear time, also for long runs of slashes
+  def test_url_with_many_slashes_is_joined_in_linear_time
+    adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new(redis_client: Object.new)
+    ["redis://127.0.0.2:6323#{"/" * 500_000}", "redis://127.0.0.2:6323/#{"/" * 500_000}x"].each do |url|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      adapter.send(:join_redis_url, url, "2")
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 1, url[0, 40]
+    end
+  end
+
   def test_configuration_via_host_port_and_db
     adapter = JWTSessions::StoreAdapters::RedisStoreAdapter.new(
       redis_host: "127.0.0.2",

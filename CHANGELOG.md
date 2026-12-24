@@ -1,3 +1,9 @@
+## 3.5.1 (December 24, 2026)
+
+Fixes:
+
+ - remove trailing slashes from the Redis URL in linear time (a regex took quadratic time on a long run of slashes with Ruby < 3.2)
+
 ## 3.5.0 (December 24, 2026)
 
 Security:

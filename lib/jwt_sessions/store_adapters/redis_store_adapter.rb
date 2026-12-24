@@ -161,7 +161,14 @@ module JWTSessions
 
       # A trailing slash would make URI.join append the db name to the path instead of replacing it.
       def join_redis_url(base_url, redis_db_name)
-        URI.join(base_url.sub(%r{/+\z}, ""), redis_db_name).to_s
+        URI.join(without_trailing_slashes(base_url), redis_db_name).to_s
+      end
+
+      # Without a regex, which takes quadratic time on a long run of slashes with Ruby < 3.2
+      def without_trailing_slashes(url)
+        length = url.length
+        length -= 1 while length.positive? && url[length - 1] == "/"
+        url[0, length]
       end
 
       def full_refresh_key(uid, namespace)

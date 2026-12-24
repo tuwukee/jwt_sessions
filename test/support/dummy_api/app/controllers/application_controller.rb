@@ -1,10 +1,7 @@
 # frozen_string_literal: true
 
-# Fallback to Base for Rails < 5
-if Rails::VERSION::MAJOR < 5
-  ActionController::API = ActionController::Base
-end
-
+# An API controller: CSRF protection for the cookie transport comes from jwt_sessions (the X-CSRF-Token header),
+# not from Rails' protect_from_forgery.
 class ApplicationController < ActionController::API
   include JWTSessions::RailsAuthorization
   rescue_from JWTSessions::Errors::Unauthorized, with: :not_authorized
