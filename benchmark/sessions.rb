@@ -186,35 +186,35 @@ end
 #
 #   operation                    namespace        keys     median        p90
 #
-#   login                        -                   0        0.2        0.3
-#   access request               -                   0        0.1        0.2
-#   refresh                      -                   0        0.4        0.5
-#   refresh by access (header)   -                   0        0.4        0.5
-#   refresh by access (cookie)   -                   0        0.4        0.5
-#   login                        account-1           0        0.2        0.2
-#   access request               account-1           0        0.1        0.1
-#   refresh                      account-1           0        0.6        0.7
-#   refresh by access (header)   account-1           0        0.6        0.7
-#   refresh by access (cookie)   account-1           0        0.7        0.7
+#   login                        -                   0        0.5        0.6
+#   access request               -                   0        0.2        0.3
+#   refresh                      -                   0        1.1        1.2
+#   refresh by access (header)   -                   0        0.7        0.8
+#   refresh by access (cookie)   -                   0        1.0        1.2
+#   login                        account-1           0        0.3        0.4
+#   access request               account-1           0        0.2        0.2
+#   refresh                      account-1           0        1.3        1.5
+#   refresh by access (header)   account-1           0        0.7        0.8
+#   refresh by access (cookie)   account-1           0        1.4        1.6
 #
-#   login                        -               10000        0.1        0.2
-#   access request               -               10000        0.1        0.1
-#   refresh                      -               10000        0.4        0.9
-#   refresh by access (header)   -               10000        0.4        0.5
-#   refresh by access (cookie)   -               10000        0.4        0.5
-#   login                        account-1       10000        0.1        0.2
-#   access request               account-1       10000        0.1        0.1
-#   refresh                      account-1       10000        1.1        1.7
-#   refresh by access (header)   account-1       10000        1.2        1.8
-#   refresh by access (cookie)   account-1       10000        1.2        1.5
+#   login                        -               10000        0.4        0.4
+#   access request               -               10000        0.2        0.2
+#   refresh                      -               10000        1.1        1.2
+#   refresh by access (header)   -               10000        0.7        0.8
+#   refresh by access (cookie)   -               10000        1.0        1.4
+#   login                        account-1       10000        0.4        0.4
+#   access request               account-1       10000        0.2        0.3
+#   refresh                      account-1       10000        2.4        3.3
+#   refresh by access (header)   account-1       10000        0.7        0.8
+#   refresh by access (cookie)   account-1       10000        3.0        3.8
 #
-#   login                        -              100000        0.3        0.4
-#   access request               -              100000        0.1        0.1
-#   refresh                      -              100000        0.4        0.5
-#   refresh by access (header)   -              100000        0.4        0.5
-#   refresh by access (cookie)   -              100000        0.4        0.5
-#   login                        account-1      100000        0.2        0.2
-#   access request               account-1      100000        0.1        0.1
-#   refresh                      account-1      100000        8.3       14.0
-#   refresh by access (header)   account-1      100000        7.1       14.0
-#   refresh by access (cookie)   account-1      100000        8.3       14.1
+#   login                        -              100000        0.4        0.6
+#   access request               -              100000        0.2        0.2
+#   refresh                      -              100000        1.0        1.1
+#   refresh by access (header)   -              100000        0.7        0.8
+#   refresh by access (cookie)   -              100000        1.0        1.1
+#   login                        account-1      100000        0.4        0.5
+#   access request               account-1      100000        0.2        0.2
+#   refresh                      account-1      100000       16.6       25.6
+#   refresh by access (header)   account-1      100000        0.7        0.8
+#   refresh by access (cookie)   account-1      100000       16.1       28.9
