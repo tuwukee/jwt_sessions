@@ -12,7 +12,7 @@ Gem::Specification.new do |s|
   s.description = "Revocable JWT sessions for SPAs, mobile apps and APIs"
   s.authors     = ["Julija Alieckaja"]
   s.email       = "yulia.oletskaya@gmail.com"
-  s.homepage    = "http://rubygems.org/gems/jwt_sessions"
+  s.homepage    = "https://github.com/tuwukee/jwt_sessions"
   s.license     = "MIT"
 
   s.files         = Dir["lib/**/*", "LICENSE", "README.md", "CHANGELOG.md"]
