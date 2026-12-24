@@ -19,5 +19,7 @@ require 'jwt_sessions'
 
 module DummyApi
   class Application < Rails::Application
+    # the oldest Rails version in the CI matrix (.github/workflows/main.yml)
+    config.load_defaults 7.0
   end
 end
