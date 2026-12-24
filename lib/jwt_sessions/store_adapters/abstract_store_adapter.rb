@@ -28,6 +28,12 @@ module JWTSessions
         raise NotImplementedError
       end
 
+      # Optional, needed for JWTSessions.rotate_refresh_tokens:
+      #   rotate_refresh(uid:, namespace:, presented_version:, access_uid:, access_expiration:, csrf:, grace_period:)
+      # Atomically checks presented_version against the stored version (0 if none) and, if it is valid, bumps the
+      # version and stores the new access_uid, access_expiration and csrf.
+      # Returns { status: :rotated | :grace | :stale | :missing, version:, previous_access_uid: }.
+
       def all_refresh_tokens(_namespace)
         raise NotImplementedError
       end

@@ -7,7 +7,7 @@ class TestCSRFToken < Minitest::Test
    attr_reader :csrf_token
 
   def setup
-    JWTSessions.encryption_key = "65994c7b523a3232e7aba54d8cbf"
+    JWTSessions.encryption_key = "test-signing-key-of-at-least-32-bytes"
     @csrf_token = JWTSessions::CSRFToken.new
   end
 

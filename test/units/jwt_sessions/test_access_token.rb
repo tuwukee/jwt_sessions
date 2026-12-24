@@ -7,7 +7,7 @@ class TestAccessToken < Minitest::Test
    attr_reader :access_token, :uid
 
   def setup
-    JWTSessions.signing_key = "secret key"
+    JWTSessions.signing_key = "test-signing-key-of-at-least-32-bytes"
     @payload = { user_id: 1 }
     @csrf = JWTSessions::CSRFToken.new
     @uid = SecureRandom.uuid

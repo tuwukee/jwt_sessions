@@ -64,6 +64,36 @@ module JWTSessions
         end
       end
 
+      # see AbstractStoreAdapter: checks the presented refresh token version and updates the token under the lock
+      def rotate_refresh(uid:, namespace:, presented_version:, access_uid:, access_expiration:, csrf:, grace_period:)
+        @update_lock.synchronize do
+          current = value_if_not_expired(uid, "refresh", namespace.to_s)
+          return { status: :missing } if current.empty?
+
+          version = current[:refresh_version].to_i
+          now = Time.now.to_i
+          if presented_version == version
+            version += 1
+            fields = { refresh_version: version, rotated_at: now, grace_used: false }
+            status = :rotated
+          elsif grace_period.positive? && presented_version == version - 1 &&
+                now - current[:rotated_at].to_i <= grace_period && !current[:grace_used]
+            fields = { grace_used: true }
+            status = :grace
+          else
+            return { status: :stale }
+          end
+
+          previous_access_uid = current[:access_uid]
+          update_refresh_fields(
+            uid,
+            namespace.to_s,
+            fields.merge(csrf: csrf, access_expiration: access_expiration, access_uid: access_uid)
+          )
+          { status: status, version: version, previous_access_uid: previous_access_uid }
+        end
+      end
+
       def all_refresh_tokens(namespace)
         namespace_keys = namespace.nil? ? storage.keys : [namespace]
 

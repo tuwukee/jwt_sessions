@@ -18,8 +18,33 @@ module JWTSessions
   extend self
 
   attr_accessor :redis_url
+  attr_writer :rotate_refresh_tokens, :flush_on_refresh_token_reuse
+
+  # Issue a new refresh token on each refresh, so that a refresh token can be used only once
+  def rotate_refresh_tokens
+    @rotate_refresh_tokens || false
+  end
+
+  # With rotate_refresh_tokens, flush the session when an already used refresh token is presented again
+  def flush_on_refresh_token_reuse
+    @flush_on_refresh_token_reuse || false
+  end
+
+  # With rotate_refresh_tokens, seconds during which the previous refresh token is accepted once more
+  def refresh_token_grace_period
+    @refresh_token_grace_period || 0
+  end
+
+  def refresh_token_grace_period=(seconds)
+    unless seconds.is_a?(Integer) && !seconds.negative?
+      raise ArgumentError, "refresh_token_grace_period must be a non-negative integer"
+    end
+
+    @refresh_token_grace_period = seconds
+  end
 
   NONE = "none"
+  MIN_HMAC_KEY_BYTES = 32
 
   DEFAULT_SETTINGS_KEYS = %i[access_cookie
                              access_exp_time
@@ -70,6 +95,10 @@ module JWTSessions
   def algorithm=(algo)
     raise Errors::Malconfigured, "algorithm #{algo} is not supported" unless JWT::JWA.resolve(algo)
 
+    if algo == NONE
+      warn "[jwt_sessions] algorithm \"none\" disables the signature verification, so any token is accepted. " \
+           "It is deprecated and will be removed in 4.0."
+    end
     @algorithm = algo
   end
 
@@ -123,6 +152,10 @@ module JWTSessions
 
   # should be used for hmac only
   def signing_key=(key)
+    if key.is_a?(String) && key.bytesize < MIN_HMAC_KEY_BYTES
+      warn "[jwt_sessions] the HMAC signing key is shorter than #{MIN_HMAC_KEY_BYTES} bytes, " \
+           "use a random key of at least #{MIN_HMAC_KEY_BYTES} bytes (e.g. SecureRandom.hex(32))."
+    end
     @public_key  = key
     @private_key = key
   end

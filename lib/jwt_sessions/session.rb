@@ -2,6 +2,8 @@
 
 module JWTSessions
   class Session
+    REFRESH_VERSION_CLAIM = RefreshToken::VERSION_CLAIM
+
     attr_reader :access_token,
                 :refresh_token,
                 :csrf_token
@@ -49,6 +51,8 @@ module JWTSessions
 
     def refresh(refresh_token, &block)
       refresh_token_data(refresh_token)
+      return rotate_refresh_token(&block) if JWTSessions.rotate_refresh_tokens
+
       refresh_by_uid(&block)
     end
 
@@ -78,8 +82,8 @@ module JWTSessions
 
     # flush the session by refresh token
     def flush_by_token(token)
-      uid = token_uid(token, :refresh, @refresh_claims)
-      flush_by_uid(uid)
+      refresh_token_data(token)
+      flush_by_uid(@_refresh.uid)
     end
 
     # flush the session by refresh token uid
@@ -159,18 +163,42 @@ module JWTSessions
     end
 
     def refresh_token_data(token, first_match = false)
-      uid = token_uid(token, :refresh, @refresh_claims)
-      retrieve_refresh_token(uid, first_match: first_match)
+      @_refresh_token_payload = token_payload(token, :refresh, @refresh_claims)
+      retrieve_refresh_token(@_refresh_token_payload["uid"], first_match: first_match).tap do
+        check_refresh_version(@_refresh_token_payload)
+      end
+    end
+
+    # A refresh token behind the session's version was replaced by a rotation, also when the rotation was turned off
+    # since. Within the grace period the previous version passes, for the rotation to decide.
+    def check_refresh_version(refresh_token_payload)
+      oldest = @_refresh.version
+      oldest -= 1 if JWTSessions.rotate_refresh_tokens && JWTSessions.refresh_token_grace_period.positive?
+      return if refresh_token_payload.fetch(REFRESH_VERSION_CLAIM, 0).to_i >= oldest
+
+      flush_reused_refresh_token if JWTSessions.rotate_refresh_tokens
+      raise Errors::Unauthorized, "Refresh token was already used"
+    end
+
+    # Flushes the session of the found refresh token (in its own namespace) if a reuse should flush it
+    def flush_reused_refresh_token
+      return unless JWTSessions.flush_on_refresh_token_reuse
+
+      AccessToken.destroy(@_refresh.access_uid, store)
+      @_refresh.destroy
     end
 
     def token_uid(token, type, claims)
-      token_payload = JWTSessions::Token.decode(token, claims).first
-      uid           = token_payload.fetch("uid", nil)
-      if uid.nil?
+      token_payload(token, type, claims)["uid"]
+    end
+
+    def token_payload(token, type, claims)
+      payload = JWTSessions::Token.decode(token, claims).first
+      if payload.fetch("uid", nil).nil?
         message = "#{type.to_s.capitalize} token payload does not contain token uid"
         raise Errors::InvalidPayload, message
       end
-      uid
+      payload
     end
 
     def retrieve_val_from(token_payload, type, val_key, val_name)
@@ -234,6 +262,43 @@ module JWTSessions
     # an access uid of "0" (after flush_namespaced_access_tokens) matches no access token
     def linked_access_uid?(refresh_token, uid)
       refresh_token.access_uid.to_s == uid.to_s
+    end
+
+    # Issues a new access token and a new version of the refresh token. The presented version has to be the current
+    # one (or the previous one, within the grace period); the store checks and updates it in one step.
+    def rotate_refresh_token(&block)
+      unless store.respond_to?(:rotate_refresh)
+        raise Errors::Malconfigured, "the token store does not support refresh token rotation"
+      end
+
+      claims = @_refresh_token_payload
+      check_refresh_on_time(&block) if block_given?
+      create_csrf_token
+      create_access_token
+
+      result = store.rotate_refresh(
+        uid: @_refresh.uid,
+        namespace: @_refresh.namespace,
+        presented_version: claims.fetch(REFRESH_VERSION_CLAIM, 0).to_i,
+        access_uid: @_access.uid,
+        access_expiration: @_access.expiration,
+        csrf: @_csrf.encoded,
+        grace_period: JWTSessions.refresh_token_grace_period
+      )
+      reject_refresh_rotation(result[:status]) unless %i[rotated grace].include?(result[:status])
+
+      AccessToken.destroy(result[:previous_access_uid], store) if result[:previous_access_uid]
+      @refresh_token = Token.encode(claims.merge(REFRESH_VERSION_CLAIM => result[:version]))
+      link_access_to_refresh
+      refresh_tokens_hash.merge(refresh: @refresh_token, refresh_expires_at: Time.at(claims["exp"].to_i))
+    end
+
+    def reject_refresh_rotation(status)
+      AccessToken.destroy(@_access.uid, store)
+      raise Errors::Unauthorized, "Refresh token not found" if status == :missing
+
+      flush_reused_refresh_token
+      raise Errors::Unauthorized, "Refresh token was already used"
     end
 
     def issue_tokens_after_refresh(expected_access_uid = nil)

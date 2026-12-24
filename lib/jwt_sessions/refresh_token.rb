@@ -2,7 +2,10 @@
 
 module JWTSessions
   class RefreshToken
-    attr_reader :expiration, :uid, :token, :csrf, :access_uid, :access_expiration, :store, :namespace
+    # the claim with the version of a refresh token, see JWTSessions.rotate_refresh_tokens
+    VERSION_CLAIM = "refresh_version"
+
+    attr_reader :expiration, :uid, :token, :csrf, :access_uid, :access_expiration, :store, :namespace, :version
 
     def initialize(csrf,
                    access_uid,
@@ -16,7 +19,9 @@ module JWTSessions
       @uid               = options.fetch(:uid, nil) || SecureRandom.uuid
       @expiration        = options.fetch(:expiration, nil) || JWTSessions.refresh_expiration
       @namespace         = options.fetch(:namespace, nil)
-      @token             = Token.encode(options.fetch(:payload, {}).merge("uid" => uid, "exp" => expiration.to_i))
+      @version           = options.fetch(:version, 0)
+      claims             = options.fetch(:payload, {}).reject { |key, _| key.to_s == VERSION_CLAIM }
+      @token             = Token.encode(claims.merge("uid" => uid, "exp" => expiration.to_i))
     end
 
     class << self
@@ -64,7 +69,8 @@ module JWTSessions
           namespace: token_attrs[:namespace] || namespace,
           payload: {},
           uid: uid,
-          expiration: token_attrs[:expiration]
+          expiration: token_attrs[:expiration],
+          version: token_attrs[:refresh_version].to_i
         )
       end
     end

@@ -17,7 +17,7 @@ class TestSession < Minitest::Test
   REFRESH_KEYS = %i[access access_expires_at csrf].freeze
 
   def setup
-    JWTSessions.signing_key = "security"
+    JWTSessions.signing_key = "test-signing-key-of-at-least-32-bytes"
     @payload = { test: "secret" }
     @session = JWTSessions::Session.new(payload: payload)
     @tokens = session.login

@@ -1,3 +1,12 @@
+## Unreleased
+
+Changes:
+
+ - warn when the HMAC signing key is shorter than 32 bytes
+ - deprecate the `none` algorithm, which disables the signature verification; it will be removed in 4.0
+ - add opt-in refresh token rotation: `rotate_refresh_tokens`, `refresh_token_grace_period` and `flush_on_refresh_token_reuse`
+ - store adapters: `rotate_refresh`, needed for the refresh token rotation
+
 ## 3.5.1 (December 24, 2026)
 
 Fixes:

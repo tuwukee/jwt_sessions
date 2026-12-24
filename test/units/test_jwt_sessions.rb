@@ -18,6 +18,18 @@ class TestJWTSessions < Minitest::Test
     assert_equal JWTSessions::DEFAULT_CSRF_HEADER, JWTSessions.csrf_header
   end
 
+  def test_short_signing_key_warns
+    assert_output(nil, /shorter than 32 bytes/) { JWTSessions.signing_key = "secret" }
+    assert_output(nil, "") { JWTSessions.signing_key = "a" * 32 }
+  end
+
+  def test_none_algorithm_warns
+    assert_output(nil, /disables the signature verification/) { JWTSessions.algorithm = JWTSessions::NONE }
+    assert_output(nil, "") { JWTSessions.algorithm = "HS256" }
+  ensure
+    JWTSessions.algorithm = JWTSessions::DEFAULT_ALGORITHM
+  end
+
   def test_signing_key
     JWTSessions.encryption_key = nil
     assert_raises JWTSessions::Errors::Malconfigured do

@@ -205,6 +205,88 @@ describe 'Sinatra Application' do
     end
   end
 
+  context 'rejects an access token which was already used for a refresh' do
+    def send_access_header(access_token)
+      clear_cookies
+      header JWTSessions.access_header.downcase.gsub(/\s+/, '_').upcase, access_token
+    end
+
+    def send_access_cookie(access_token, csrf_token)
+      header JWTSessions.access_header.downcase.gsub(/\s+/, '_').upcase, nil
+      set_cookie "#{JWTSessions.access_cookie}=#{access_token}"
+      header JWTSessions.csrf_header.downcase.gsub(/\s+/, '_').upcase, csrf_token
+    end
+
+    def expect_unauthorized
+      expect(last_response).to_not be_ok
+      expect(json(last_response.body)['error']).to eq 'Unauthorized'
+    end
+
+    before do
+      post '/api/v1/login', format: :json
+      @login = json(last_response.body)
+    end
+
+    it 'by headers' do
+      send_access_header(@login['access'])
+      post '/api/v1/refresh_by_access_by_headers', format: :json
+      expect(last_response).to be_ok
+
+      send_access_header(@login['access'])
+      post '/api/v1/refresh_by_access_by_headers', format: :json
+      expect_unauthorized
+    end
+
+    it 'by cookies, also with the new CSRF token' do
+      send_access_cookie(@login['access'], @login['csrf'])
+      post '/api/v1/refresh_by_access_by_cookies', format: :json
+      expect(last_response).to be_ok
+      csrf_token = json(last_response.body)['csrf']
+
+      send_access_cookie(@login['access'], csrf_token)
+      post '/api/v1/refresh_by_access_by_cookies', format: :json
+      expect_unauthorized
+    end
+
+    it 'refreshed by cookies, replayed by headers' do
+      send_access_cookie(@login['access'], @login['csrf'])
+      post '/api/v1/refresh_by_access', format: :json
+      expect(last_response).to be_ok
+
+      send_access_header(@login['access'])
+      post '/api/v1/refresh_by_access', format: :json
+      expect_unauthorized
+    end
+
+    it 'with namespace' do
+      post '/api/v1/login_namespaced_with_refresh_by_access_allowed', format: :json
+      login = json(last_response.body)
+
+      send_access_header(login['access'])
+      post '/api/v1/refresh_by_access_namespaced', format: :json
+      expect(last_response).to be_ok
+
+      send_access_header(login['access'])
+      post '/api/v1/refresh_by_access_namespaced', format: :json
+      expect_unauthorized
+    end
+
+    it 'payload without authorization still decodes it' do
+      send_access_header(@login['access'])
+      post '/api/v1/refresh_by_access_by_headers', format: :json
+      expect(last_response).to be_ok
+
+      send_access_header(@login['access'])
+      get '/api/v1/payload', format: :json
+      expect_unauthorized
+
+      send_access_header(@login['access'])
+      get '/api/v1/payload_without_authorize', format: :json
+      expect(last_response).to be_ok
+      expect(json(last_response.body)['key']).to eq 'big access value'
+    end
+  end
+
   context 'allows accessing by cookies or headers' do
     before { post '/api/v1/login', format: :json }
 

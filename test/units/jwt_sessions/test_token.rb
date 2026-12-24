@@ -129,7 +129,7 @@ class TestToken < Minitest::Test
   end
 
   def test_none_token_decode
-    JWTSessions.algorithm = JWTSessions::NONE
+    capture_io { JWTSessions.algorithm = JWTSessions::NONE }
     token   = JWTSessions::Token.encode(payload)
     decoded = JWTSessions::Token.decode(token).first
     assert_equal payload["user_id"], decoded["user_id"]
@@ -197,7 +197,7 @@ class TestToken < Minitest::Test
   end
 
   def test_decode_bang_with_none_algorithm
-    JWTSessions.algorithm = JWTSessions::NONE
+    capture_io { JWTSessions.algorithm = JWTSessions::NONE }
     token = JWTSessions::Token.encode(payload.merge("exp" => Time.now.to_i - 3600))
 
     assert_equal payload["user_id"], JWTSessions::Token.decode!(token).first["user_id"]

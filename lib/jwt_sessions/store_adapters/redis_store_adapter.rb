@@ -31,6 +31,34 @@ module JWTSessions
         return 1
       LUA
 
+      # Checks the presented refresh token version (ARGV[1]) against the stored one and rotates it, or accepts the
+      # previous version once within the grace period (ARGV[5] seconds), and links the new access token.
+      ROTATE_REFRESH_SCRIPT = <<~LUA
+        if redis.call("EXISTS", KEYS[1]) == 0 then
+          return {"missing"}
+        end
+        local version = tonumber(redis.call("HGET", KEYS[1], "refresh_version") or "0")
+        local presented = tonumber(ARGV[1])
+        local grace_period = tonumber(ARGV[5])
+        local now = tonumber(redis.call("TIME")[1])
+        local status
+        if presented == version then
+          version = version + 1
+          redis.call("HSET", KEYS[1], "refresh_version", version, "rotated_at", now, "grace_used", 0)
+          status = "rotated"
+        elseif grace_period > 0 and presented == version - 1
+          and now - tonumber(redis.call("HGET", KEYS[1], "rotated_at") or "0") <= grace_period
+          and redis.call("HGET", KEYS[1], "grace_used") ~= "1" then
+          redis.call("HSET", KEYS[1], "grace_used", 1)
+          status = "grace"
+        else
+          return {"stale"}
+        end
+        local previous_access_uid = redis.call("HGET", KEYS[1], "access_uid")
+        redis.call("HSET", KEYS[1], "csrf", ARGV[2], "access_expiration", ARGV[3], "access_uid", ARGV[4])
+        return {status, tostring(version), previous_access_uid}
+      LUA
+
       def initialize(
         token_prefix: JWTSessions.token_prefix, redis_client: nil, scan_count: DEFAULT_SCAN_COUNT, **options
       )
@@ -64,13 +92,12 @@ module JWTSessions
         key    = first_match ? first_refresh_key(uid) : full_refresh_key(uid, namespace)
         return {} if key.nil?
 
-        values = storage.call("HMGET", key, *REFRESH_KEYS).compact
-        return {} if values.length != REFRESH_KEYS.length
+        *values, refresh_version = storage.call("HMGET", key, *REFRESH_KEYS, "refresh_version")
+        return {} if values.any?(&:nil?)
 
         REFRESH_KEYS
-          .each_with_index
-          .each_with_object({}) { |(key, index), acc| acc[key] = values[index] }
-          .merge({ namespace: first_match ? namespace_from_key(key) : namespace })
+          .zip(values).to_h
+          .merge(refresh_version: refresh_version, namespace: first_match ? namespace_from_key(key) : namespace)
       end
 
       def persist_refresh(uid:, access_expiration:, access_uid:, csrf:, expiration:, namespace: nil)
@@ -98,6 +125,22 @@ module JWTSessions
           expected_access_uid.to_s
         )
         updated == 1
+      end
+
+      # see AbstractStoreAdapter
+      def rotate_refresh(uid:, namespace:, presented_version:, access_uid:, access_expiration:, csrf:, grace_period:)
+        status, version, previous_access_uid = storage.call(
+          "EVAL",
+          ROTATE_REFRESH_SCRIPT,
+          1,
+          full_refresh_key(uid, namespace),
+          presented_version,
+          csrf,
+          access_expiration,
+          access_uid,
+          grace_period
+        )
+        { status: status.to_sym, version: version&.to_i, previous_access_uid: previous_access_uid }
       end
 
       def all_refresh_tokens(namespace)
