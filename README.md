@@ -21,6 +21,7 @@ XSS/CSRF safe JWT auth designed for SPA
       - [Expiration time](#expiration-time)
       - [Exceptions](#exceptions)
       - [CSRF and cookies](#csrf-and-cookies)
+        - [CORS](#cors)
         - [Refresh with access token](#refresh-with-access-token)
       - [Refresh token hijack protection](#refresh-token-hijack-protection)
   - [Flush Sessions](#flush-sessions)
@@ -139,6 +140,10 @@ Helper methods within `Authorization` mixin:
 - **payload**: a decoded token's payload. Returns an empty hash in case the token is absent in the request headers/cookies. It doesn't check whether the session was flushed or the CSRF token, so use it after one of the authorization helpers above.
 - **claimless_payload**: a decoded token's payload without claims validation (can be used for checking data of an expired token). The token's signature is still verified, an invalid or forged token raises `JWTSessions::Errors::Unauthorized`.
 - **token_claims**: the method should be defined by a developer and is expected to return a hash-like object with claims to be validated within a token's payload.
+- **authorize_by_access_header!**, **authorize_by_access_cookie!**, **authorize_by_refresh_header!**, **authorize_by_refresh_cookie!**: like the helpers above, but accept only one token transport.
+- **authorize_refresh_by_access_request!**, **authorize_refresh_by_access_header!**, **authorize_refresh_by_access_cookie!**: protect a refresh by access endpoint, see [Refresh with access token](#refresh-with-access-token).
+
+The `authorize_*_request!` helpers use the header if it is present, and the cookie only when there is no header. The CSRF token is checked for cookies only, on requests other than GET and HEAD.
 
 ### Rails integration
 
@@ -494,6 +499,24 @@ Although you do not need to mitigate BREACH attacks it is still possible to gene
 session = JWTSessions::Session.new
 session.masked_csrf(access_token)
 ```
+
+##### CORS
+
+A frontend on another origin needs the gem's headers to be allowed, e.g. with [rack-cors](https://github.com/cyu/rack-cors):
+
+```ruby
+Rails.application.config.middleware.insert_before 0, Rack::Cors do
+  allow do
+    origins "https://app.example.com"
+    resource "*",
+             headers: ["Authorization", "X-Refresh-Token", "X-CSRF-Token"], # the header names configured for jwt_sessions
+             methods: %i[get post put patch delete options head],
+             credentials: true # only needed for the cookie transport
+  end
+end
+```
+
+Tokens are returned in the response body, so `expose` is not needed.
 
 ##### Refresh with access token
 
