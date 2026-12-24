@@ -2,14 +2,17 @@
 [![Gem Version](https://badge.fury.io/rb/jwt_sessions.svg)](https://badge.fury.io/rb/jwt_sessions)
 [![Maintainability](https://api.codeclimate.com/v1/badges/53de11b8334933b1c0ef/maintainability)](https://codeclimate.com/github/tuwukee/jwt_sessions/maintainability)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/6ba02043e42144a9af96c9675207a5c4)](https://www.codacy.com/gh/tuwukee/jwt_sessions/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=tuwukee/jwt_sessions&amp;utm_campaign=Badge_Grade)
-[![Build Status](https://travis-ci.org/tuwukee/jwt_sessions.svg?branch=master)](https://travis-ci.org/tuwukee/jwt_sessions)
+[![CI](https://github.com/tuwukee/jwt_sessions/actions/workflows/main.yml/badge.svg)](https://github.com/tuwukee/jwt_sessions/actions/workflows/main.yml)
 
-XSS/CSRF safe JWT auth designed for SPA
+Revocable JWT sessions for SPAs, mobile apps and APIs
 
 ## Table of Contents
 
   - [Synopsis](#synopsis)
   - [Installation](#installation)
+  - [Quick start](#quick-start)
+  - [Choose your setup](#choose-your-setup)
+  - [Security checklist](#security-checklist)
   - [Getting Started](#getting-started)
     - [Creating a session](#creating-a-session)
     - [Rails integration](#rails-integration)
@@ -26,7 +29,6 @@ XSS/CSRF safe JWT auth designed for SPA
       - [Refresh token hijack protection](#refresh-token-hijack-protection)
   - [Flush Sessions](#flush-sessions)
         - [Sessions namespace](#sessions-namespace)
-        - [Logout](#logout)
   - [Examples](#examples)
   - [All settings](#all-settings)
   - [Contributing](#contributing)
@@ -34,17 +36,18 @@ XSS/CSRF safe JWT auth designed for SPA
 
 ## Synopsis
 
-The primary goal of this gem is to provide configurable, manageable, and safe stateful sessions based on JSON Web Tokens.
+Each session is a pair of JWTs: an `access` token that authorizes requests, and a `refresh` token that renews it. Sessions are stored in Redis or in memory and checked on each request, so they can be revoked.
 
-The gem stores JWT based sessions on the backend (currently, Redis and memory stores are supported), making it possible to manage sessions, reset passwords and logout users in a reliable and secure way.
+- Tokens in headers or `httponly` cookies, with CSRF protection
+- Optional refresh token rotation
+- Namespaces to group sessions, e.g. per user, and flush them together
+- Works with any Ruby app, Rails helpers included
+- Tokens encoded by [ruby-jwt](https://github.com/jwt/ruby-jwt), `HS256` by default, other algorithms and claim checks configurable
 
-It is designed to be framework agnostic, yet easily integrable, and Rails integration is available out of the box.
+It fits when:
 
-The core concept behind `jwt_sessions` is that each session is represented by a pair of tokens: `access` and `refresh`. The session store is used to handle CSRF checks and prevent refresh token hijacking. Both tokens have configurable expiration times but in general the refresh token is supposed to have a longer lifespan than the access token. The access token is used to retrieve secure resources and the refresh token is used to renew the access token once it has expired. The default token store uses Redis.
-
-All tokens are encoded and decoded by [ruby-jwt](https://github.com/jwt/ruby-jwt) gem. Its reserved claim names are supported and it can configure claim checks and cryptographic signing algorithms supported by it.
-`jwt_sessions` itself uses `ext` claim and `HS256` signing by default.
-
+- Clients are mobile apps, SPAs on another domain, or other API clients.
+- Sessions must be revocable: log out one device, all devices of a user, or every session after a password reset.
 
 ## Installation
 
@@ -60,17 +63,77 @@ Then run:
 bundle install
 ```
 
-## Getting Started
+## Quick start
 
-You should configure an algorithm and specify the signing key. By default the gem uses the `HS256` signing algorithm.
+A Rails API with tokens in headers, e.g. for mobile clients. For Sinatra and other apps, see [Non-Rails usage](#non-rails-usage); for browsers, see [Choose your setup](#choose-your-setup).
+
+The default token store is Redis (`REDIS_URL` if set).
 
 ```ruby
-JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY")
+# config/initializers/jwt_sessions.rb
+JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY") # at least 32 random bytes
+
+class ApplicationController < ActionController::API
+  include JWTSessions::RailsAuthorization
+  rescue_from JWTSessions::Errors::Unauthorized, JWTSessions::Errors::InvalidPayload do
+    head :unauthorized
+  end
+end
+
+class LoginController < ApplicationController
+  def create
+    user = User.find_by(email: params[:email])
+    return head :unauthorized unless user&.authenticate(params[:password])
+
+    session = JWTSessions::Session.new(payload: { user_id: user.id }, refresh_payload: { user_id: user.id })
+    render json: session.login
+  end
+end
+
+class RefreshController < ApplicationController
+  before_action :authorize_refresh_request!
+
+  def create
+    session = JWTSessions::Session.new(payload: { user_id: payload["user_id"] })
+    render json: session.refresh(found_token)
+  end
+end
+
+class UsersController < ApplicationController
+  before_action :authorize_access_request!
+
+  def show
+    render json: User.find(payload["user_id"]).as_json(only: %i[id email])
+  end
+end
 ```
 
-Use a random key of at least 32 bytes (e.g. generated with `SecureRandom.hex(32)`) and keep it out of the code: anyone who knows the key can sign tokens.
+Clients send `Authorization: Bearer <access token>`, and `X-Refresh-Token: <refresh token>` to refresh.
 
-`Authorization` mixin provides helper methods which are used to retrieve the access and refresh tokens from incoming requests and verify the CSRF token if needed. It assumes that a token can be found either in a cookie or in a header (cookie and header names are configurable). It tries to retrieve the token from headers first and then from cookies (CSRF check included) if the header check fails.
+## Choose your setup
+
+| | How | Notes |
+|---|---|---|
+| Header transport | Tokens in the response body, sent back in headers | Simplest, no CSRF. JavaScript can read the tokens. |
+| Cookie transport | Tokens in `httponly` cookies | Needs the CSRF token on requests other than GET and HEAD, see [CSRF and cookies](#csrf-and-cookies). |
+| Mixed | Access token in a header, refresh token in an `httponly` cookie | See [Examples](#examples). |
+| Refresh with the refresh token | The default | Optionally [rotated](#refresh-token-hijack-protection). |
+| Refresh with the access token | The client keeps only the access token | See [Refresh with access token](#refresh-with-access-token). |
+
+## Security checklist
+
+- Load the signing key from the environment or credentials, at least 32 random bytes.
+- Keep refresh tokens in `httponly` cookies when the client is a browser.
+- Keep `refresh_exp_time` short, consider [refresh token rotation](#refresh-token-hijack-protection).
+- Protect endpoints with the authorization helpers; `payload` alone doesn't check flushed sessions or CSRF.
+- Allow the gem's headers for other origins, see [CORS](#cors).
+- Don't use the reserved claims `uid`, `ruid`, `exp` and `refresh_version` in payloads.
+
+## Getting Started
+
+Set the signing key first, see [JWT signature](#jwt-signature).
+
+`Authorization` mixin provides helper methods which are used to retrieve the access and refresh tokens from incoming requests and verify the CSRF token if needed. A token can be sent in a header or in a cookie, the names are configurable.
 
 ### Creating a session
 
@@ -82,7 +145,7 @@ Usually, it contains a user ID or other data which help identify the current use
 => {:user_id=>1}
 ```
 
-Generate the session with a custom payload. By default the same payload is sewn into the session's access and refresh tokens.
+Generate the session with a custom payload. The payload goes into the access token, the refresh token gets `refresh_payload` (empty by default).
 
 ```ruby
 > session = JWTSessions::Session.new(payload: payload)
@@ -147,12 +210,12 @@ The `authorize_*_request!` helpers use the header if it is present, and the cook
 
 ### Rails integration
 
-Include `JWTSessions::RailsAuthorization` in your controllers and add `JWTSessions::Errors::Unauthorized` exception handling if needed.
+Include `JWTSessions::RailsAuthorization` in your controllers and handle the [exceptions](#exceptions).
 
 ```ruby
 class ApplicationController < ActionController::API
   include JWTSessions::RailsAuthorization
-  rescue_from JWTSessions::Errors::Unauthorized, with: :not_authorized
+  rescue_from JWTSessions::Errors::Unauthorized, JWTSessions::Errors::InvalidPayload, with: :not_authorized
 
   private
 
@@ -160,22 +223,6 @@ class ApplicationController < ActionController::API
     render json: { error: "Not authorized" }, status: :unauthorized
   end
 end
-```
-
-Specify a signing key for JSON Web Tokens in `config/initializers/jwt_session.rb` \
-It is advisable to store the key itself in a secure way, f.e. within app credentials.
-
-```ruby
-JWTSessions.algorithm = "HS256"
-JWTSessions.signing_key = Rails.application.credentials.secret_jwt_signing_key
-```
-
-Most of the algorithms require private and public keys to sign a token. However, HMAC requires only a single key and you can use the `signing_key` shortcut to sign the token. For other algorithms you must specify private and public keys separately.
-
-```ruby
-JWTSessions.algorithm   = "RS256"
-JWTSessions.private_key = OpenSSL::PKey::RSA.generate(2048)
-JWTSessions.public_key  = JWTSessions.private_key.public_key
 ```
 
 You can build a login controller to receive access, refresh and CSRF tokens in exchange for the user's login/password. \
@@ -187,10 +234,10 @@ It is also possible to set tokens as cookies in the response instead.
 ```ruby
 class LoginController < ApplicationController
   def create
-    user = User.find_by!(email: params[:email])
-    if user.authenticate(params[:password])
+    user = User.find_by(email: params[:email])
+    if user&.authenticate(params[:password])
       payload = { user_id: user.id }
-      session = JWTSessions::Session.new(payload: payload)
+      session = JWTSessions::Session.new(payload: payload, refresh_payload: payload)
       render json: session.login
     else
       render json: "Invalid user", status: :unauthorized
@@ -216,8 +263,8 @@ class RefreshController < ApplicationController
   end
 
   def access_payload
-    # payload here stands for refresh token payload
-    build_access_payload_based_on_refresh(payload)
+    # payload is the refresh token's payload here: the refresh_payload of the login
+    { user_id: payload["user_id"] }
   end
 end
 ```
@@ -261,15 +308,7 @@ def current_user
 end
 ```
 
-Methods `authorize_refresh_request!` and `authorize_access_request!` will always try to fetch the tokens from the headers first and then from the cookies.
-For the cases when an endpoint must support only one specific token transport the following authorization methods can be used instead:
-
-```ruby
-authorize_by_access_cookie!
-authorize_by_access_header!
-authorize_by_refresh_cookie!
-authorize_by_refresh_header!
-```
+For endpoints which accept only one token transport, see the single-transport helpers in [Creating a session](#creating-a-session).
 
 ### Non-Rails usage
 
@@ -358,7 +397,7 @@ end
 
 ## Configuration
 
-List of configurable settings with their default values.
+The settings by topic. [All settings](#all-settings) lists every setting in one place.
 
 ##### Token store
 
@@ -388,16 +427,16 @@ JWTSessions.token_store = :redis, { redis_url: "redis://localhost:6397" }
 SSL, timeout, reconnect, etc. redis settings are supported:
 ```ruby
 JWTSessions.token_store = :redis, {
+  redis_url: "rediss://redis.example.com:6380/0", # rediss:// for TLS
   read_timeout: 1.5,
-  reconnect_attempts: 10,
-  ssl_params: { verify_mode: OpenSSL::SSL::VERIFY_NONE }
+  reconnect_attempts: 10
 }
 ```
 
 If you already have a configured Redis client, you can pass it among the options to reduce opened connections to a Redis server:
 
 ```ruby
-JWTSessions.token_store = :redis, {redis_client: redis_pool}
+JWTSessions.token_store = :redis, { redis_client: RedisClient.config(url: ENV.fetch("REDIS_URL")).new_pool(size: 5) }
 ```
 
 Refresh tokens of namespaced sessions are looked up with `SCAN`, and `flush_namespaced` and `flush_all` scan as well, which takes longer the more keys the Redis database has. `scan_count` (default 1000) sets the number of keys per `SCAN` call: a higher value means fewer round trips, but each call blocks Redis for longer. A dedicated Redis database for the sessions keeps the scans short.
@@ -412,20 +451,25 @@ JWTSessions.token_store = :redis, { redis_url: "redis://localhost:6379/1", scan_
 JWTSessions.algorithm = "HS256"
 ```
 
-You need to specify a secret to use for HMAC as this setting does not have a default value. Use a random key of at least 32 bytes.
+HMAC needs a signing key, there is no default. Use a random key of at least 32 bytes (e.g. `SecureRandom.hex(32)`) and keep it out of the code: anyone who knows the key can sign tokens.
 
 ```ruby
 JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY")
+# or, in Rails
+JWTSessions.signing_key = Rails.application.credentials.jwt_signing_key
 ```
 
 For development and tests, a fixed key of the same length works as well (instead of the deprecated `none` algorithm).
 
-If you are using another algorithm like RSA/ECDSA/EDDSA you should specify private and public keys.
+If you are using another algorithm like RSA/ECDSA/EDDSA you should specify private and public keys, e.g. for RSA:
 
 ```ruby
-JWTSessions.private_key = "abcd"
-JWTSessions.public_key  = "efjh"
+JWTSessions.algorithm   = "RS256"
+JWTSessions.private_key = OpenSSL::PKey::RSA.new(ENV.fetch("JWT_PRIVATE_KEY")) # PEM
+JWTSessions.public_key  = JWTSessions.private_key.public_key
 ```
+
+Load a fixed key: a key generated at boot differs per process and invalidates the tokens on each restart.
 
 NOTE: with `jwt` 2.x, ED25519 and HS512256 require `rbnacl` installation in order to make it work. `jwt` 3.x drops HS512256, and ED25519 requires the [`jwt-eddsa`](https://github.com/jwt/ruby-jwt-eddsa) gem.
 
@@ -483,12 +527,15 @@ It is defined globally, but can be overridden on a session level. See `JWTSessio
 
 ##### Exceptions
 
-`JWTSessions::Errors::Error` - base class, all possible exceptions are inhereted from it. \
-`JWTSessions::Errors::Malconfigured` - some required gem settings are empty, or methods are not implemented. \
-`JWTSessions::Errors::InvalidPayload` - token's payload doesn't contain required keys or they are invalid. \
-`JWTSessions::Errors::Unauthorized` - token can't be decoded or JWT claims are invalid. \
-`JWTSessions::Errors::ClaimsVerification` - JWT claims are invalid (inherited from `JWTSessions::Errors::Unauthorized`). \
-`JWTSessions::Errors::Expired` - token is expired (inherited from `JWTSessions::Errors::ClaimsVerification`).
+All errors are in `JWTSessions::Errors` and inherit from `Error`.
+
+| Error | Raised when | HTTP status |
+|---|---|---|
+| `Unauthorized`, and its subclasses `ClaimsVerification` and `Expired` | a token is missing, invalid, expired, flushed or already used, or the CSRF token doesn't match | 401 |
+| `InvalidPayload` | a token lacks a claim the gem needs (e.g. `ruid` for a refresh by access) | 401 |
+| `Malconfigured` | a setting is missing, e.g. the signing key, or a method isn't implemented | 500 |
+
+Rescue `Unauthorized` and `InvalidPayload` as 401, as in the [Quick start](#quick-start).
 
 #### CSRF and cookies
 
@@ -524,13 +571,13 @@ Sometimes it is not secure enough to store the refresh tokens in web / JS client
 This is why you have the option to only use an access token and to not pass the refresh token to the client at all. \
 Session accepts `refresh_by_access_allowed: true` setting, which links the access token to the corresponding refresh token.
 
-Example Rails login controller, which passes an access token token via cookies and renders CSRF:
+Example Rails login controller, which passes an access token via cookies and renders CSRF:
 
 ```ruby
 class LoginController < ApplicationController
   def create
-    user = User.find_by!(email: params[:email])
-    if user.authenticate(params[:password])
+    user = User.find_by(email: params[:email])
+    if user&.authenticate(params[:password])
 
       payload = { user_id: user.id }
       session = JWTSessions::Session.new(payload: payload, refresh_by_access_allowed: true)
@@ -592,13 +639,6 @@ end
 
 For namespaced sessions pass the same `namespace:` to `JWTSessions::Session.new`. The authorization helpers always use `JWTSessions.token_store`.
 
-For the cases when an endpoint must support only one specific token transport the following auth methods can be used instead:
-
-```ruby
-authorize_refresh_by_access_cookie!
-authorize_refresh_by_access_header!
-```
-
 #### Refresh token hijack protection
 
 There is a security recommendation regarding the usage of refresh tokens: only perform refresh when an access token expires. \
@@ -606,7 +646,10 @@ Sessions are always defined by a pair of tokens and there cannot be multiple acc
 
 ```ruby
 session = JWTSessions::Session.new(payload: payload)
-session.refresh(refresh_token) { |refresh_token_uid, access_token_expiration| ... }
+session.refresh(refresh_token) do |refresh_token_uid, access_token_expiration|
+  # the access token is not expired yet: alert, and reject the refresh
+  raise JWTSessions::Errors::Unauthorized, "Refresh before the expiration of the access token"
+end
 ```
 
 By default a refresh token stays the same for its whole lifetime. To limit the damage of a stolen refresh token:
@@ -627,7 +670,7 @@ Refresh by access doesn't rotate the refresh token. Rotated refresh tokens stay 
 
 ## Flush Sessions
 
-Flush a session by its refresh token. The method returns number of flushed sessions:
+Flushing removes a session from the store, e.g. to log out. Flush a session by its refresh token, the method returns the number of flushed sessions:
 
 ```ruby
 session = JWTSessions::Session.new
@@ -635,7 +678,7 @@ tokens = session.login
 session.flush_by_token(tokens[:refresh]) # => 1
 ```
 
-Flush a session by its access token:
+Flush a session by its access token, if it was created with `refresh_by_access_allowed: true`. To log out with an expired access token, protect the endpoint with `authorize_refresh_by_access_request!` and pass `claimless_payload`:
 
 ```ruby
 session = JWTSessions::Session.new(refresh_by_access_allowed: true)
@@ -689,13 +732,6 @@ Force flush of all app sessions:
 JWTSessions::Session.flush_all
 ```
 
-##### Logout
-
-To logout you need to remove both access and refresh tokens from the store. \
-Flush sessions methods can be used to perform logout. \
-Refresh token or refresh token UID is required to flush a session. \
-To logout with an access token, `refresh_by_access_allowed` should be set to true on access token creation. If logout by access token is allowed it is recommended to ignore the expiration claim and to allow to logout with the expired access token.
-
 ## Examples
 
 [Rails API](test/support/dummy_api) \
@@ -748,7 +784,7 @@ end
 
 class ResourcesController < ApplicationController
   before_action :authorize_access_request!
-  before_action :validate_role_and_permissions_from_payload
+  before_action :validate_role_and_permissions_from_payload # the app's own check of payload["role"] etc.
 
   # ...
 end
@@ -763,7 +799,7 @@ Every setting with an example value (defaults are marked). The sections above de
 JWTSessions.algorithm   = "HS256"                        # default
 JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY")   # HMAC algorithms, at least 32 random bytes
                                                          # (encryption_key= is an alias)
-# JWTSessions.private_key = OpenSSL::PKey::RSA.generate(2048) # other algorithms, instead of signing_key
+# JWTSessions.private_key = OpenSSL::PKey::RSA.new(ENV.fetch("JWT_PRIVATE_KEY")) # other algorithms, instead of signing_key
 # JWTSessions.public_key  = JWTSessions.private_key.public_key
 
 # claims checked when a token is decoded, besides exp; the expected values come from token_claims or *_claims
@@ -803,7 +839,7 @@ JWTSessions.token_store = :redis, {
   pool_size: 5,                                          # default
   scan_count: 1000,                                      # default
   read_timeout: 1.5                                      # any other redis-client option
-  # redis_client: redis_pool                             # an existing redis-client pool instead of the options above
+  # redis_client: RedisClient.config(url: ENV.fetch("REDIS_URL")).new_pool(size: 5) # an existing pool instead
 }
 
 # per session

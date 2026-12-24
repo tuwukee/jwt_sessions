@@ -1,6 +1,30 @@
 # frozen_string_literal: true
 
 module JWTSessions
+  # Helpers for controllers: authorize the access or refresh token of a request. Outside Rails, define
+  # request_headers, request_cookies and request_method (JWTSessions::RailsAuthorization does it for Rails).
+  #
+  # The authorize_*_request! helpers use the header if it is present, and the cookie only when there is no header.
+  # The CSRF token is checked for cookies only, on requests other than GET and HEAD.
+  #
+  # @!method authorize_access_request!
+  #   Authorizes the access token from the header or the cookie.
+  #   @raise [Errors::Unauthorized]
+  # @!method authorize_refresh_request!
+  #   Authorizes the refresh token from the header or the cookie.
+  #   @raise [Errors::Unauthorized]
+  # @!method authorize_by_access_header!
+  #   Authorizes the access token from the header only.
+  #   @raise [Errors::Unauthorized]
+  # @!method authorize_by_access_cookie!
+  #   Authorizes the access token from the cookie only.
+  #   @raise [Errors::Unauthorized]
+  # @!method authorize_by_refresh_header!
+  #   Authorizes the refresh token from the header only.
+  #   @raise [Errors::Unauthorized]
+  # @!method authorize_by_refresh_cookie!
+  #   Authorizes the refresh token from the cookie only.
+  #   @raise [Errors::Unauthorized]
   module Authorization
     CSRF_SAFE_METHODS = %w[GET HEAD].freeze
     TOKEN_TYPES = %w[access refresh].freeze
@@ -29,6 +53,9 @@ module JWTSessions
       end
     end
 
+    # Reads the access token of a refresh by access endpoint from the header or the cookie (with the CSRF check);
+    # the token may be expired. Use claimless_payload and Session#refresh_by_access_payload in the action.
+    # @raise [Errors::Unauthorized]
     def authorize_refresh_by_access_request!
       begin
         cookieless_auth(:access)
@@ -39,11 +66,15 @@ module JWTSessions
       invalid_authorization if refresh_by_access_invalid?
     end
 
+    # Like authorize_refresh_by_access_request!, from the cookie only.
+    # @raise [Errors::Unauthorized]
     def authorize_refresh_by_access_cookie!
       cookie_based_auth(:access)
       invalid_authorization if refresh_by_access_invalid?
     end
 
+    # Like authorize_refresh_by_access_request!, from the header only.
+    # @raise [Errors::Unauthorized]
     def authorize_refresh_by_access_header!
       cookieless_auth(:access)
     end
@@ -66,14 +97,23 @@ module JWTSessions
       !CSRF_SAFE_METHODS.include?(request_method)
     end
 
+    # Define in the controller outside Rails.
+    # @!visibility public
+    # @return [Hash] request headers by name
     def request_headers
       raise Errors::Malconfigured, "request_headers is not implemented"
     end
 
+    # Define in the controller outside Rails.
+    # @!visibility public
+    # @return [Hash] request cookies by name
     def request_cookies
       raise Errors::Malconfigured, "request_cookies is not implemented"
     end
 
+    # Define in the controller outside Rails.
+    # @!visibility public
+    # @return [String] e.g. "GET"
     def request_method
       raise Errors::Malconfigured, "request_method is not implemented"
     end
@@ -117,6 +157,8 @@ module JWTSessions
       token
     end
 
+    # @!visibility public
+    # @return [String, nil] the raw token of the request, after one of the authorize helpers
     def found_token
       @_raw_token
     end
@@ -130,6 +172,11 @@ module JWTSessions
       token_from_cookies(:access, required: false) if respond_to?(:request_cookies)
     end
 
+    # The decoded and verified payload of the request token. On its own it doesn't check whether the session was
+    # flushed or the CSRF token: use it after one of the authorize helpers.
+    # @!visibility public
+    # @return [Hash] an empty hash without a token
+    # @raise [Errors::Unauthorized] if the token is invalid or expired
     def payload
       return @_payload if defined? @_payload
 
@@ -138,7 +185,10 @@ module JWTSessions
       @_payload = token ? Token.decode(token, claims).first : {}
     end
 
-    # retrieves tokens payload without JWT claims validation
+    # The payload of the request token, with the signature verified but not the claims (e.g. an expired token).
+    # @!visibility public
+    # @return [Hash]
+    # @raise [Errors::Unauthorized] if the token is invalid
     def claimless_payload
       @_claimless_payload ||= Token.decode!(found_token).first
     end

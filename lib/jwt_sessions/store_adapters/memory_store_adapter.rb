@@ -2,6 +2,7 @@
 
 module JWTSessions
   module StoreAdapters
+    # In-process token store, for development, tests and single-process apps.
     class MemoryStoreAdapter < AbstractStoreAdapter
       attr_reader :storage
 

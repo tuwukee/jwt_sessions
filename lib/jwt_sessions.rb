@@ -14,6 +14,11 @@ require "jwt_sessions/rails_authorization" if defined?(::Rails)
 require "jwt_sessions/version"
 require "jwt_sessions/store_adapters"
 
+# Settings of the gem. See the README for all of them.
+#
+# @example
+#   JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY")
+#   JWTSessions.token_store = :redis, { redis_url: ENV.fetch("REDIS_URL") }
 module JWTSessions
   extend self
 
@@ -90,10 +95,13 @@ module JWTSessions
     end
   end
 
+  # @return [Hash] ruby-jwt decode options, e.g. jwt_options[:verify_iss] = true
   def jwt_options
     @jwt_options ||= JWT::Configuration::Container.new.decode.to_h
   end
 
+  # @param algo [String] e.g. "HS256" (default) or "RS256"
+  # @raise [Errors::Malconfigured] for an unsupported algorithm
   def algorithm=(algo)
     raise Errors::Malconfigured, "algorithm #{algo} is not supported" unless JWT::JWA.resolve(algo)
 
@@ -108,6 +116,7 @@ module JWTSessions
     @algorithm ||= DEFAULT_ALGORITHM
   end
 
+  # @param args [Symbol, Array] :redis or :memory, optionally with adapter options: [:redis, { redis_url: "..." }]
   def token_store=(args)
     adapter, options = Array(args)
     @token_store = StoreAdapters.build_by_name(adapter, options)
@@ -152,7 +161,8 @@ module JWTSessions
     end
   end
 
-  # should be used for hmac only
+  # The key of HMAC algorithms (sets the private and the public key). Warns if it is shorter than 32 bytes.
+  # @param key [String] at least 32 random bytes, e.g. from ENV
   def signing_key=(key)
     if key.is_a?(String) && key.bytesize < MIN_HMAC_KEY_BYTES
       warn "[jwt_sessions] the HMAC signing key is shorter than #{MIN_HMAC_KEY_BYTES} bytes, " \

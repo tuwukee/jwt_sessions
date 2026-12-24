@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 module JWTSessions
+  # A session: a pair of access and refresh tokens, stored in the token store.
+  #
+  # @example
+  #   session = JWTSessions::Session.new(payload: { user_id: 1 }, refresh_payload: { user_id: 1 })
+  #   tokens  = session.login # => { csrf:, access:, access_expires_at:, refresh:, refresh_expires_at: }
   class Session
     REFRESH_VERSION_CLAIM = RefreshToken::VERSION_CLAIM
 
@@ -14,6 +19,16 @@ module JWTSessions
                   :namespace,
                   :refresh_by_access_allowed
 
+    # @param options [Hash]
+    # @option options [Hash] :payload access token payload
+    # @option options [Hash] :refresh_payload refresh token payload, empty by default
+    # @option options [String] :namespace groups sessions, e.g. to flush all sessions of a user
+    # @option options [Boolean] :refresh_by_access_allowed allows refresh by access, false by default
+    # @option options [Integer] :access_exp access token expiration in seconds, instead of access_exp_time
+    # @option options [Integer] :refresh_exp refresh token expiration in seconds, instead of refresh_exp_time
+    # @option options [Hash] :access_claims JWT claims to verify in access tokens
+    # @option options [Hash] :refresh_claims JWT claims to verify in refresh tokens
+    # @option options [StoreAdapters::AbstractStoreAdapter] :store JWTSessions.token_store by default
     def initialize(options = {})
       @store                     = options.fetch(:store, JWTSessions.token_store)
       @refresh_payload           = options.fetch(:refresh_payload, {})
@@ -26,6 +41,8 @@ module JWTSessions
       @_refresh_exp              = options.fetch(:refresh_exp, nil)
     end
 
+    # Creates a session.
+    # @return [Hash] :csrf, :access, :access_expires_at, :refresh, :refresh_expires_at
     def login
       create_csrf_token
       create_access_token
@@ -34,10 +51,18 @@ module JWTSessions
       tokens_hash
     end
 
+    # @param token [String] access or refresh token
+    # @param csrf_token [String] CSRF token from the request
+    # @param token_type [Symbol] :access or :refresh
+    # @return [Boolean]
+    # @raise [Errors::Unauthorized] if the session doesn't exist
     def valid_csrf?(token, csrf_token, token_type = :access)
       send(:"valid_#{token_type}_csrf?", token, csrf_token)
     end
 
+    # @param token [String] access or refresh token
+    # @param token_type [Symbol] :access or :refresh
+    # @return [Boolean] false for invalid, flushed or already used tokens
     def session_exists?(token, token_type = :access)
       send(:"#{token_type}_token_data", token, true)
       true
@@ -45,10 +70,17 @@ module JWTSessions
       false
     end
 
+    # @param access_token [String]
+    # @return [String] a newly masked CSRF token of the session
     def masked_csrf(access_token)
       csrf(access_token).token
     end
 
+    # Issues a new access token (and a new refresh token with JWTSessions.rotate_refresh_tokens).
+    # @param refresh_token [String]
+    # @yield [refresh_uid, access_expiration] if the access token is not expired yet; raise to reject the refresh
+    # @return [Hash] :csrf, :access, :access_expires_at (and :refresh, :refresh_expires_at with rotation)
+    # @raise [Errors::Unauthorized] if the refresh token is invalid, flushed or already used
     def refresh(refresh_token, &block)
       refresh_token_data(refresh_token)
       return rotate_refresh_token(&block) if JWTSessions.rotate_refresh_tokens
@@ -56,6 +88,12 @@ module JWTSessions
       refresh_by_uid(&block)
     end
 
+    # Issues a new access token for the payload of the latest access token (refresh_by_access_allowed sessions).
+    # @yield [refresh_uid, access_expiration] if the access token is not expired yet or already used for a refresh;
+    #   raise to reject the refresh. Without a block, an already used access token is rejected.
+    # @return [Hash] :csrf, :access, :access_expires_at
+    # @raise [Errors::Unauthorized] if the access token was already used or the session was flushed
+    # @raise [Errors::InvalidPayload] if the payload has no ruid
     def refresh_by_access_payload(&block)
       raise Errors::InvalidPayload if payload.nil?
       ruid = retrieve_val_from(payload, :access, "ruid", "refresh uid")
@@ -66,8 +104,9 @@ module JWTSessions
       refresh_by_uid(expected_access_uid: expected_access_uid, &block)
     end
 
-    # An access token which was already used for a refresh cannot log out, unless the session has no linked
-    # access token (after flush_namespaced_access_tokens).
+    # Flushes the session of the access token payload. An access token which was already used for a refresh cannot
+    # log out, unless the session has no linked access token (after flush_namespaced_access_tokens).
+    # @raise [Errors::Unauthorized] if the access token was already used or the session doesn't exist
     def flush_by_access_payload
       raise Errors::InvalidPayload if payload.nil?
       ruid = retrieve_val_from(payload, :access, "ruid", "refresh uid")
@@ -80,13 +119,17 @@ module JWTSessions
       flush_by_uid(ruid)
     end
 
-    # flush the session by refresh token
+    # Flushes the session of the refresh token.
+    # @param token [String] refresh token
+    # @raise [Errors::Unauthorized] if the refresh token is invalid, flushed or already used
     def flush_by_token(token)
       refresh_token_data(token)
       flush_by_uid(@_refresh.uid)
     end
 
-    # flush the session by refresh token uid
+    # Flushes the session by the uid of its refresh token.
+    # @param uid [String]
+    # @raise [Errors::Unauthorized] if the session doesn't exist
     def flush_by_uid(uid)
       token = retrieve_refresh_token(uid)
 
@@ -94,7 +137,9 @@ module JWTSessions
       token.destroy
     end
 
-    # flush access tokens only and keep refresh
+    # Flushes the access tokens of the namespace and keeps the refresh tokens: the sessions can be refreshed only with
+    # their refresh tokens afterwards.
+    # @return [Integer] number of sessions
     def flush_namespaced_access_tokens
       return 0 unless namespace
       tokens = RefreshToken.all(namespace, store)
@@ -105,6 +150,8 @@ module JWTSessions
       end.count
     end
 
+    # Flushes all sessions of the namespace.
+    # @return [Integer] number of flushed sessions
     def flush_namespaced
       return 0 unless namespace
       tokens = RefreshToken.all(namespace, store)
@@ -114,6 +161,8 @@ module JWTSessions
       end.count
     end
 
+    # Flushes all sessions.
+    # @return [Integer] number of flushed sessions
     def self.flush_all(store = JWTSessions.token_store)
       tokens = RefreshToken.all(nil, store)
       tokens.each do |token|
@@ -122,6 +171,9 @@ module JWTSessions
       end.count
     end
 
+    # @param external_csrf_token [String] CSRF token from the request
+    # @param external_payload [Hash] access token payload
+    # @return [Boolean] true if the access token is the latest one of its session and the CSRF token matches
     def valid_access_request?(external_csrf_token, external_payload)
       refresh_token = linked_refresh_token(external_payload)
       return false unless refresh_token

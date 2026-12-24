@@ -2,6 +2,8 @@
 
 module JWTSessions
   module StoreAdapters
+    # Redis token store (the default). Options: redis_url or redis_host, redis_port, redis_db_name; token_prefix,
+    # pool_size, scan_count, redis_client, and any redis-client option.
     class RedisStoreAdapter < AbstractStoreAdapter
       attr_reader :prefix, :storage
 

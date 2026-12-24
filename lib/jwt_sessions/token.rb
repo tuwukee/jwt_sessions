@@ -3,6 +3,7 @@
 require "jwt"
 
 module JWTSessions
+  # Encodes and decodes the JWTs with the configured algorithm and keys.
   class Token
     DECODE_ERROR = "cannot decode the token"
 

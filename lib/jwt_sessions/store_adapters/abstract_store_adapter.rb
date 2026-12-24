@@ -2,6 +2,7 @@
 
 module JWTSessions
   module StoreAdapters
+    # The interface of token stores. Subclass it for a custom store and set it with JWTSessions.token_store.
     class AbstractStoreAdapter
       def fetch_access(_uid)
         raise NotImplementedError

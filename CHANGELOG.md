@@ -5,8 +5,13 @@ Changes:
  - warn when the HMAC signing key is shorter than 32 bytes
  - deprecate the `none` algorithm, which disables the signature verification; it will be removed in 4.0
  - add opt-in refresh token rotation: `rotate_refresh_tokens`, `refresh_token_grace_period` and `flush_on_refresh_token_reuse`
- - store adapters: `rotate_refresh`, needed for the refresh token rotation
+ - custom store adapters: for the refresh token rotation, implement `rotate_refresh` and return `refresh_version` from `fetch_refresh`
+ - with the rotation on, a downgrade to an older version accepts the already used refresh tokens again
  - `refresh_version` is a reserved claim, it is no longer taken from `refresh_payload`
+
+Docs:
+
+ - README: quick start, setup guide, security checklist, all settings; API docs as YARD comments; SECURITY.md
 
 ## 3.5.1 (December 24, 2026)
 

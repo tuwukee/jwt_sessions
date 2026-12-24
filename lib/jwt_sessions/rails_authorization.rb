@@ -1,4 +1,5 @@
 module JWTSessions
+  # Authorization for Rails controllers.
   module RailsAuthorization
     include Authorization
 

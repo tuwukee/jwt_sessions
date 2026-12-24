@@ -9,7 +9,7 @@ Gem::Specification.new do |s|
   s.version     = JWTSessions::VERSION
   s.date        = "2026-12-24"
   s.summary     = "JWT Sessions"
-  s.description = "XSS/CSRF safe JWT auth designed for SPA"
+  s.description = "Revocable JWT sessions for SPAs, mobile apps and APIs"
   s.authors     = ["Julija Alieckaja"]
   s.email       = "yulia.oletskaya@gmail.com"
   s.homepage    = "http://rubygems.org/gems/jwt_sessions"
