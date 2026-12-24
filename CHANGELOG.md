@@ -6,6 +6,7 @@ Changes:
  - deprecate the `none` algorithm, which disables the signature verification; it will be removed in 4.0
  - add opt-in refresh token rotation: `rotate_refresh_tokens`, `refresh_token_grace_period` and `flush_on_refresh_token_reuse`
  - store adapters: `rotate_refresh`, needed for the refresh token rotation
+ - `refresh_version` is a reserved claim, it is no longer taken from `refresh_payload`
 
 ## 3.5.1 (December 24, 2026)
 

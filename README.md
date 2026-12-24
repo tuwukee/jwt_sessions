@@ -413,6 +413,8 @@ You need to specify a secret to use for HMAC as this setting does not have a def
 JWTSessions.signing_key = ENV.fetch("JWT_SIGNING_KEY")
 ```
 
+For development and tests, a fixed key of the same length works as well (instead of the deprecated `none` algorithm).
+
 If you are using another algorithm like RSA/ECDSA/EDDSA you should specify private and public keys.
 
 ```ruby
@@ -597,7 +599,8 @@ JWTSessions.refresh_token_grace_period = 0       # seconds the previous refresh 
 JWTSessions.flush_on_refresh_token_reuse = false # flush the session when a used refresh token comes again
 ```
 
-Then `refresh` also returns a new refresh token (`refresh`, `refresh_expires_at`), and the previous one is rejected. Store it on the client, or set the new refresh cookie. The expiration of the session doesn't change.
+Then `refresh` also returns a new refresh token (`refresh`, `refresh_expires_at`), and the previous one is rejected. Store it on the client, or set the new refresh cookie (see [Examples](#examples)). The expiration of the session doesn't change.
+Refresh by access doesn't rotate the refresh token. Rotated refresh tokens stay rejected if the rotation is turned off later.
 
 ## Flush Sessions
 
@@ -705,11 +708,17 @@ class RefreshController < ApplicationController
 
   def create
     tokens = JWTSessions::Session.new(payload: access_payload).refresh(found_token)
+    if tokens[:refresh] # with JWTSessions.rotate_refresh_tokens
+      response.set_cookie(JWTSessions.refresh_cookie,
+                          value: tokens[:refresh],
+                          httponly: true,
+                          secure: Rails.env.production?)
+    end
     render json: { access: tokens[:access], csrf: tokens[:csrf] }
   end
 
   def access_payload
-    user = User.find_by!(email: payload["user_id"])
+    user = User.find(payload["user_id"])
     { user_id: user.id, role: user.role, permissions: user.permissions }
   end
 end

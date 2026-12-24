@@ -35,7 +35,9 @@ module JWTSessions
     @refresh_token_grace_period || 0
   end
 
+  # an Integer, or a String with a decimal number (e.g. from ENV)
   def refresh_token_grace_period=(seconds)
+    seconds = Integer(seconds, 10, exception: false) if seconds.is_a?(String)
     unless seconds.is_a?(Integer) && !seconds.negative?
       raise ArgumentError, "refresh_token_grace_period must be a non-negative integer"
     end

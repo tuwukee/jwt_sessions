@@ -218,7 +218,7 @@ describe 'Sinatra Application' do
     end
 
     def expect_unauthorized
-      expect(last_response).to_not be_ok
+      expect(last_response.status).to eq 401
       expect(json(last_response.body)['error']).to eq 'Unauthorized'
     end
 

@@ -90,4 +90,16 @@ describe LoginController do
       end
     end
   end
+
+  describe 'POST #create failure' do
+    it 'with an unknown email' do
+      post :create, params: { email: 'unknown@example.com', password: password }
+      expect(response.code).to eq '401'
+    end
+
+    it 'with a wrong password' do
+      post :create, params: { email: user.email, password: 'wrong-password' }
+      expect(response.code).to eq '401'
+    end
+  end
 end

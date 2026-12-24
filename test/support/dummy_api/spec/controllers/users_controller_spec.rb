@@ -159,4 +159,16 @@ describe UsersController do
       end
     end
   end
+
+  describe 'password digest' do
+    it 'is not rendered' do
+      tokens = JWTSessions::Session.new(payload: { user_id: user.id }).login
+      request.headers[JWTSessions.access_header] = "Bearer #{tokens[:access]}"
+      get :show, params: { id: user.id }
+
+      expect(response).to be_successful
+      expect(JSON.parse(response_json['user'])).not_to include('password_digest')
+      expect(JSON.parse(response_json['current_user'])).not_to include('password_digest')
+    end
+  end
 end

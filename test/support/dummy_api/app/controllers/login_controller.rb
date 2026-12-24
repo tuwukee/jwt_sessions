@@ -5,8 +5,8 @@ class LoginController < ApplicationController
   before_action :authorize_refresh_request!, only: [:destroy_by_refresh]
 
   def create
-    user = User.find_by!(email: params[:email])
-    if user.authenticate(params[:password])
+    user = User.find_by(email: params[:email])
+    if user&.authenticate(params[:password])
       payload = { user_id: user.id }
       session = JWTSessions::Session.new(payload: payload)
       render json: session.login

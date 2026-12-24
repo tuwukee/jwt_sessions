@@ -42,6 +42,7 @@ namespace "/api/v1" do
   end
 
   error JWTSessions::Errors::Unauthorized do
+    status 401
     { error: "Unauthorized" }.to_json
   end
 

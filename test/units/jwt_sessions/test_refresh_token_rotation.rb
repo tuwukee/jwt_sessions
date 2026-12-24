@@ -263,8 +263,14 @@ class TestRefreshTokenRotation < Minitest::Test
     assert_raises(JWTSessions::Errors::Malconfigured) { refresh(store, tokens[:refresh]) }
   end
 
+  def test_grace_period_from_string
+    JWTSessions.refresh_token_grace_period = "10"
+
+    assert_equal 10, JWTSessions.refresh_token_grace_period
+  end
+
   def test_error_on_invalid_grace_period
-    [-1, 1.5, "10"].each do |grace_period|
+    [-1, 1.5, "-1", "1.5", "0x10", "many", nil].each do |grace_period|
       assert_raises(ArgumentError, grace_period.inspect) { JWTSessions.refresh_token_grace_period = grace_period }
     end
   end
